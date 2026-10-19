@@ -402,8 +402,9 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     let columns = Columns::of(rect);
     let width = columns.waves.width().max(1.0);
     if waves.needs_fit {
-        if let Some(wave) = &waves.wave {
-            waves.timeline.fit(wave.end_time(), width);
+        if waves.wave.is_some() {
+            let end = waves.end_time();
+            waves.timeline.fit(end, width);
         }
         waves.needs_fit = false;
     }

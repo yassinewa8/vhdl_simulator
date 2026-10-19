@@ -98,6 +98,7 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs` /
 | `session.rs` | Output log, Problems list, progress line (from worker messages). |
 | `recent.rs` | Recent projects list (saved via eframe storage). |
 | `ui.rs` | Main window: menus, toolbar, project file tree, Output/Problems/Waves tabs. |
+| `sim_controls.rs` | `SimControls`: run length, how far each testbench got, where the next Load/Step/Run all/Restart stops (`stop_at`). Each step is a `Job::Run` with `stop_time` set, re-simulating from 0. |
 | `editor.rs` | `Editors` / `OpenFile`: source files in tabs; modified?, save (keeps CRLF), non-UTF-8 → read-only, reload or warn when changed on disk, `find_next`. |
 | `editor_ui.rs` | Draws file tabs and the editor (line numbers, highlighting via `project::highlight` in egui's `FrameCache`, find bar, Ctrl+S/Ctrl+F/F3) and the "save changes?" dialog for tabs and window close. |
 | `wave_state.rs` | `WaveState`: open waveform, `list` of rows, selection, cursors, timeline, navigation (`step_edge`, `find_value`), tree search, layout autosave/reload/file watching. |
@@ -243,6 +244,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 - nvc 1.23 `-i` (Tcl shell, commands on stdin): `run [T]`, `restart`,
   `examine /path`, `force`, `find`, `describe`, `exit` work; there is no
   `add wave` and `--wave` is rejected, so no waveform from the shell.
+
+- An FST's end time is its last *change*, not how far the simulation
+  ran (a 700 ns run with no change after 10 ns ends at 10 ns). The wave
+  view uses `WaveState::end_time()`, which also knows `simulated_to`.
 
 ## 6. Ideas and loose ends noted along the way
 

@@ -89,6 +89,14 @@ pub struct WaveState {
     pub tree_filter: String,
     /// The signals matching `tree_filter`, worked out once per filter text.
     filter_cache: Option<(String, Vec<SignalId>)>,
+    /// How far the simulation that wrote this waveform ran, when known (a
+    /// toolbar step). The file only knows its last *change*: a run to
+    /// 300 ns where nothing changed after 10 ns ends at 10 ns in the file.
+    pub simulated_to: Option<SimTime>,
+    /// Fit the whole time range once the next waveform has opened, even
+    /// though its layout has a saved zoom (after a simulation step, to
+    /// show the new part).
+    pub fit_when_open: bool,
     /// Signals selected in the signal tree (Ctrl/Shift+click), to drag
     /// or add together.
     pub tree_selection: Vec<SignalId>,
@@ -197,6 +205,9 @@ impl WaveState {
                         self.load_shown();
                         self.saved_layout = Some(Layout::capture(self));
                     }
+                    if std::mem::take(&mut self.fit_when_open) {
+                        self.needs_fit = true;
+                    }
                 }
                 Err(error) => self.error = Some(error.to_string()),
             }
@@ -304,6 +315,13 @@ impl WaveState {
             let moved = self.list.apply_drop(row, drop);
             self.select_only(moved);
         }
+    }
+
+    /// Where the time axis ends: the last change in the file, or how far
+    /// the simulation ran if that's later.
+    pub fn end_time(&self) -> SimTime {
+        let file_end = self.wave.as_ref().map_or(SimTime::ZERO, Waveform::end_time);
+        self.simulated_to.map_or(file_end, |simulated| simulated.max(file_end))
     }
 
     /// Starts reading the data of every shown signal not loaded yet.

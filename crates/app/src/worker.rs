@@ -15,14 +15,20 @@ use std::time::{Duration, Instant};
 
 use nvc::{CancelToken, InstallError, InstallOptions, NvcInstall, default_tcllib_dir, find_bash, install_package};
 use project::{BuildEvent, BuildPlan, Project, TestbenchConfig, plan_build, run_build, run_testbench};
+use studio_core::SimTime;
 
 /// Something the worker can do.
 #[derive(Debug, Clone)]
 pub enum Job {
     /// Compile what changed (or everything, with `force`).
     Build { force: bool },
-    /// Build, then elaborate and run a testbench.
-    Run { testbench: TestbenchConfig },
+    /// Build, then elaborate and run a testbench. `step` is set for a step
+    /// from the simulation toolbar (e.g. "Run top_tb to 300 ns"), where
+    /// the testbench's `stop_time` says where this step ends.
+    Run {
+        testbench: TestbenchConfig,
+        step: Option<String>,
+    },
     /// Install a library package such as `osvvm`. `quartus_root` is the
     /// Quartus folder, for the `quartus` package only.
     Install {
@@ -37,7 +43,8 @@ impl Job {
         match self {
             Job::Build { force: false } => "Build".to_string(),
             Job::Build { force: true } => "Rebuild all".to_string(),
-            Job::Run { testbench } => format!("Run {}", testbench.display_name()),
+            Job::Run { step: Some(title), .. } => title.clone(),
+            Job::Run { testbench, step: None } => format!("Run {}", testbench.display_name()),
             Job::Install { package, .. } => format!("Install {package}"),
         }
     }
@@ -93,8 +100,8 @@ pub fn run_job(job: &Job, context: &JobContext, cancel: &CancelToken, send: &mut
             Some(project) => build(project, &context.nvc, *force, None, cancel, send).0,
             None => JobOutcome::failed("No project is open"),
         },
-        Job::Run { testbench } => match &context.project {
-            Some(project) => build_and_run(project, &context.nvc, testbench, cancel, send),
+        Job::Run { testbench, step } => match &context.project {
+            Some(project) => build_and_run(project, &context.nvc, testbench, step.is_some(), cancel, send),
             None => JobOutcome::failed("No project is open"),
         },
     };
@@ -148,6 +155,7 @@ fn build_and_run(
     project: &Project,
     nvc: &NvcInstall,
     testbench: &TestbenchConfig,
+    is_step: bool,
     cancel: &CancelToken,
     send: &mut dyn FnMut(WorkerMessage),
 ) -> JobOutcome {
@@ -165,11 +173,18 @@ fn build_and_run(
             }
             let cancelled = outcome.reports.iter().any(|report| report.process.cancelled);
             let result = if cancelled {
-                "STOPPED"
-            } else if outcome.passed() {
-                "PASSED"
+                "STOPPED".to_string()
+            } else if !outcome.passed() {
+                "FAILED".to_string()
+            } else if is_step {
+                // Part of a longer run: "passed" would claim too much.
+                match testbench.stop_time {
+                    Some(time) if time == SimTime::ZERO => "loaded at 0 ns".to_string(),
+                    Some(time) => format!("simulated to {time}"),
+                    None => "ran to the end".to_string(),
+                }
             } else {
-                "FAILED"
+                "PASSED".to_string()
             };
             JobOutcome {
                 succeeded: outcome.passed(),
@@ -301,7 +316,16 @@ mod tests {
         assert_eq!(Job::Build { force: false }.description(), "Build");
         assert_eq!(Job::Build { force: true }.description(), "Rebuild all");
         let testbench = TestbenchConfig::new("top_tb");
-        assert_eq!(Job::Run { testbench }.description(), "Run top_tb");
+        assert_eq!(
+            Job::Run {
+                testbench: testbench.clone(),
+                step: None
+            }
+            .description(),
+            "Run top_tb"
+        );
+        let step = Some("Run top_tb to 300 ns".to_string());
+        assert_eq!(Job::Run { testbench, step }.description(), "Run top_tb to 300 ns");
         let install = Job::Install {
             package: "osvvm".to_string(),
             quartus_root: None,

@@ -191,9 +191,14 @@ Append new decisions at the bottom: date, what was decided, and why.
   direction in the FST. Instances can be dragged onto the waves (all their
   ports and signals), and Ctrl/Shift+click selects several tree signals to
   drag together.
-- **2026-10-19: Simulation controls will re-run from 0** (agreed, Step B):
+- **2026-10-19: Simulation controls re-run from 0** (built):
   Load (build + zero-time run, so signals can be chosen first), Run
   [length], Run all, Restart, Stop. nvc 1.23's interactive shell (`-i`)
   can step time but can't record waveforms (no `add wave`, rejects
   `--wave`), so each step re-simulates from 0 to the new end time. No
   mid-run pause (would need a VHPI plugin: licensing grey area).
+- **2026-10-19: The toolbar's one-click Run is replaced by** Load,
+  [run length] ▶ Run, Run all, Restart (and Stop). Right-click a
+  testbench file (or the top of a hierarchy tree) -> Simulate = Load. The
+  view fits to how far the simulation ran (the FST only knows its last
+  change).

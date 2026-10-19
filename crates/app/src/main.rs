@@ -13,6 +13,7 @@ mod editor_ui;
 mod layout;
 mod recent;
 mod session;
+mod sim_controls;
 mod state;
 mod timeline;
 mod wave_list;
