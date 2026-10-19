@@ -723,6 +723,13 @@ mod tests {
         assert_eq!(state.tab, MainTab::Waves);
         assert!(state.waves.wave.is_some(), "{:?}", state.waves.error);
 
+        // nvc marks ports with their direction (shown as arrows).
+        let wave = state.waves.wave.as_ref().unwrap();
+        let direction = |path: &str| wave.direction(wave.find_signal(path).unwrap());
+        assert_eq!(direction("top_tb.dut.x"), wave::PortDirection::In);
+        assert_eq!(direction("top_tb.dut.y"), wave::PortDirection::Out);
+        assert_eq!(direction("top_tb.x"), wave::PortDirection::Signal);
+
         // Set up the view, then run again: nvc rewrites the waveform the
         // app has open (which must not be locked), and the setup stays.
         let x = state.waves.wave.as_ref().unwrap().find_signal("top_tb.x").unwrap();

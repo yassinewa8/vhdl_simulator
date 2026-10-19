@@ -33,7 +33,7 @@ mod waveform;
 pub use background::{BackgroundLoad, BackgroundOpen, open_in_background};
 pub use convert::ScopeKind;
 pub use query::{Bucket, Change, Changes, Summary};
-pub use waveform::{ScopeId, ScopeInfo, SignalId, SignalInfo, SignalKind, WaveError, Waveform};
+pub use waveform::{PortDirection, ScopeId, ScopeInfo, SignalId, SignalInfo, SignalKind, WaveError, Waveform};
 
 /// Waveform file extensions we can open.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["fst", "vcd", "ghw"];

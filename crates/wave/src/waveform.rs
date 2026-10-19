@@ -53,6 +53,31 @@ pub enum SignalKind {
     Real,
 }
 
+/// Whether a signal is a port of its instance, and which way it points.
+/// nvc records this in the waveform file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortDirection {
+    /// An internal signal (or anything not marked as a port).
+    Signal,
+    In,
+    Out,
+    /// `inout`, `buffer` or `linkage`.
+    InOut,
+}
+
+impl PortDirection {
+    fn from_wellen(direction: wellen::VarDirection) -> PortDirection {
+        match direction {
+            wellen::VarDirection::Input => PortDirection::In,
+            wellen::VarDirection::Output => PortDirection::Out,
+            wellen::VarDirection::InOut | wellen::VarDirection::Buffer | wellen::VarDirection::Linkage => {
+                PortDirection::InOut
+            }
+            wellen::VarDirection::Unknown | wellen::VarDirection::Implicit => PortDirection::Signal,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalInfo {
     pub id: SignalId,
@@ -62,6 +87,7 @@ pub struct SignalInfo {
     /// The VHDL type name as nvc recorded it, e.g. `SIGNED`, `STATE_T`.
     pub vhdl_type: Option<String>,
     pub kind: SignalKind,
+    pub direction: PortDirection,
 }
 
 /// Why a waveform couldn't be opened.
@@ -189,7 +215,15 @@ impl Waveform {
             path: var.full_name(hierarchy),
             vhdl_type: var.vhdl_type_name(hierarchy).map(str::to_string),
             kind,
+            direction: self.direction(id),
         }
+    }
+
+    /// Port or signal, without building the rest of [`SignalInfo`] (cheap
+    /// enough to call for every row on every frame).
+    pub fn direction(&self, id: SignalId) -> PortDirection {
+        let hierarchy = self.hierarchy();
+        PortDirection::from_wellen(hierarchy[var_ref(id)].direction())
     }
 
     /// Finds a signal by its dotted path, e.g. `types_tb.rec.valid`.

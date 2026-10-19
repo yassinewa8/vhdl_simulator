@@ -89,6 +89,9 @@ pub struct WaveState {
     pub tree_filter: String,
     /// The signals matching `tree_filter`, worked out once per filter text.
     filter_cache: Option<(String, Vec<SignalId>)>,
+    /// Signals selected in the signal tree (Ctrl/Shift+click), to drag
+    /// or add together.
+    pub tree_selection: Vec<SignalId>,
     /// Signals in the restored layout that this waveform doesn't have.
     pub missing_signals: Vec<String>,
     /// Asks the window to redraw; kept for loads started later.

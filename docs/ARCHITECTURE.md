@@ -234,9 +234,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Test VHDL files are checked out with CRLF on Windows (git autocrlf), so
   tests reading saved files must not assume `
 `.
-- `real_build::running_one_testbench_ignores_broken_files_it_does_not_need`
-  failed once (2026-10-11) right after GUI tests and passed in 13 reruns;
-  cause unknown. If it recurs, look at the reports it prints.
+
+- egui's built-in text font has no `→ ← ●`; emoji (`➡ ⬅ ↔`) and `▶ •`
+  work. Check new symbols with a screenshot.
+- Several nvc simulations starting at the same instant occasionally fail
+  with `fstWriterCreate failed` (FST temp files, most likely). Tests that
+  simulate take turns (`real_build.rs`); the app runs one at a time.
+- nvc 1.23 `-i` (Tcl shell, commands on stdin): `run [T]`, `restart`,
+  `examine /path`, `force`, `find`, `describe`, `exit` work; there is no
+  `add wave` and `--wave` is rejected, so no waveform from the shell.
 
 ## 6. Ideas and loose ends noted along the way
 

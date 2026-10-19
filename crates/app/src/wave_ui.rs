@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use studio_core::{Radix, SimTime, Value, format_value};
-use wave::{Bucket, ScopeId, ScopeKind, SignalId, SignalKind, Waveform};
+use wave::{Bucket, PortDirection, ScopeId, ScopeKind, SignalId, SignalKind, Waveform};
 
 use crate::cursors::{CursorLine, Cursors, frequency_text, line_to_grab, snap};
 use crate::state::AppState;
@@ -21,6 +21,8 @@ use crate::wave_style::{Level, Look, Palette, Style, WaveColour, level_of, style
 
 /// Width of the signal names column.
 const NAMES_WIDTH: f32 = 180.0;
+/// Room for the port/signal mark before each name.
+const ICON_WIDTH: f32 = 16.0;
 /// Width of the column showing each signal's value at the cursor.
 const VALUES_WIDTH: f32 = 110.0;
 /// A click this close (in pixels) to an edge puts the cursor on the edge.
@@ -66,12 +68,12 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
             );
             if state.waves.tree_filter.trim().is_empty() {
                 if let Some(wave) = &state.waves.wave {
-                    signal_tree(ui, wave, &mut to_add);
+                    signal_tree(ui, wave, &mut state.waves.tree_selection, &mut to_add);
                 }
             } else {
                 let matches = state.waves.filtered_signals().to_vec();
                 if let Some(wave) = &state.waves.wave {
-                    search_results(ui, wave, &matches, &mut to_add);
+                    search_results(ui, wave, &matches, &mut state.waves.tree_selection, &mut to_add);
                 }
             }
         });
@@ -207,21 +209,32 @@ fn empty_message(ui: &mut egui::Ui, waves: &WaveState) {
     }
 }
 
+/// Signals being dragged from the tree onto the waves.
+#[derive(Debug, Clone)]
+struct DraggedSignals(Vec<SignalId>);
+
 /// The tree of scopes and signals. Double-click a signal (or drag it onto
-/// the waves) to add it; right-click a scope to add all its signals.
-fn signal_tree(ui: &mut egui::Ui, wave: &Waveform, to_add: &mut Vec<SignalId>) {
+/// the waves) to add it; Ctrl/Shift+click selects several to drag
+/// together; drag an instance, or right-click it, to add all its signals.
+fn signal_tree(ui: &mut egui::Ui, wave: &Waveform, selection: &mut Vec<SignalId>, to_add: &mut Vec<SignalId>) {
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
         // Instances (the testbench) start expanded; packages, which
         // libraries like UVVM add many of, start collapsed.
         for scope in wave.top_scopes() {
             let open = wave.scope(scope).kind == ScopeKind::Instance;
-            scope_node(ui, wave, scope, open, to_add);
+            scope_node(ui, wave, scope, open, selection, to_add);
         }
     });
 }
 
 /// Signals matching the search box, each with its path for context.
-fn search_results(ui: &mut egui::Ui, wave: &Waveform, matches: &[SignalId], to_add: &mut Vec<SignalId>) {
+fn search_results(
+    ui: &mut egui::Ui,
+    wave: &Waveform,
+    matches: &[SignalId],
+    selection: &mut Vec<SignalId>,
+    to_add: &mut Vec<SignalId>,
+) {
     if matches.is_empty() {
         ui.weak("No matching signals");
         return;
@@ -231,13 +244,20 @@ fn search_results(ui: &mut egui::Ui, wave: &Waveform, matches: &[SignalId], to_a
     }
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
         for &id in matches {
-            signal_entry(ui, wave, id, to_add);
+            signal_entry(ui, wave, id, matches, selection, to_add);
             ui.weak(wave.signal(id).path);
         }
     });
 }
 
-fn scope_node(ui: &mut egui::Ui, wave: &Waveform, id: ScopeId, open: bool, to_add: &mut Vec<SignalId>) {
+fn scope_node(
+    ui: &mut egui::Ui,
+    wave: &Waveform,
+    id: ScopeId,
+    open: bool,
+    selection: &mut Vec<SignalId>,
+    to_add: &mut Vec<SignalId>,
+) {
     let scope = wave.scope(id);
     // The body is only built while the scope is expanded, so huge designs
     // cost nothing until opened.
@@ -246,12 +266,21 @@ fn scope_node(ui: &mut egui::Ui, wave: &Waveform, id: ScopeId, open: bool, to_ad
         .default_open(open)
         .show(ui, |ui| {
             for &child in &scope.scopes {
-                scope_node(ui, wave, child, false, to_add);
+                scope_node(ui, wave, child, false, selection, to_add);
             }
             for &signal in &scope.signals {
-                signal_entry(ui, wave, signal, to_add);
+                signal_entry(ui, wave, signal, &scope.signals, selection, to_add);
             }
         });
+    // Dragging the instance itself brings all its ports and signals (not
+    // those of the instances inside it).
+    if !scope.signals.is_empty() {
+        let header = response.header_response.interact(Sense::click_and_drag());
+        header.dnd_set_drag_payload(DraggedSignals(scope.signals.clone()));
+        if header.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
     response.header_response.context_menu(|ui| {
         if ui.button(format!("Add all {} signals", scope.signals.len())).clicked() {
             to_add.extend(&scope.signals);
@@ -260,27 +289,85 @@ fn scope_node(ui: &mut egui::Ui, wave: &Waveform, id: ScopeId, open: bool, to_ad
     });
 }
 
-fn signal_entry(ui: &mut egui::Ui, wave: &Waveform, id: SignalId, to_add: &mut Vec<SignalId>) {
+/// One signal in the tree. `siblings` are the signals listed with it, for
+/// Shift+click ranges.
+fn signal_entry(
+    ui: &mut egui::Ui,
+    wave: &Waveform,
+    id: SignalId,
+    siblings: &[SignalId],
+    selection: &mut Vec<SignalId>,
+    to_add: &mut Vec<SignalId>,
+) {
     let info = wave.signal(id);
     let width = match info.kind {
         SignalKind::Logic { width } if width > 1 => format!(" [{}]", width),
         _ => String::new(),
     };
-    let hover = format!("{}\n{}{}", info.path, info.vhdl_type.as_deref().unwrap_or("(type unknown)"), width);
-    let label = format!("{}{width}", info.name);
+    let (icon, what) = direction_icon(info.direction);
+    let hover = format!(
+        "{}\n{what}, {}{}",
+        info.path,
+        info.vhdl_type.as_deref().unwrap_or("(type unknown)"),
+        width
+    );
+    let label = format!("{icon} {}{width}", info.name);
+    let selected = selection.contains(&id);
     // One widget that is both clickable (double-click adds) and draggable
     // (drop onto the waves adds). egui's `dnd_drag_source` puts a separate
     // drag-only widget on top, which swallows the double-click.
     let response = ui
-        .selectable_label(false, label)
+        .selectable_label(selected, label)
         .interact(Sense::click_and_drag())
         .on_hover_text(hover);
-    response.dnd_set_drag_payload(id);
+    // Dragging one of the selected signals brings all of them.
+    let dragged = if selected { selection.clone() } else { vec![id] };
+    response.dnd_set_drag_payload(DraggedSignals(dragged));
     if response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
+    if response.clicked() {
+        let modifiers = ui.input(|i| i.modifiers);
+        select_in_tree(selection, id, siblings, modifiers.command, modifiers.shift);
+    }
     if response.double_clicked() {
         to_add.push(id);
+    }
+}
+
+/// Updates the tree selection for a click on `id`: Ctrl toggles it,
+/// Shift selects the run from the last selected signal (among `siblings`),
+/// a plain click selects just it.
+fn select_in_tree(selection: &mut Vec<SignalId>, id: SignalId, siblings: &[SignalId], ctrl: bool, shift: bool) {
+    let anchor = selection.last().and_then(|last| siblings.iter().position(|s| s == last));
+    let here = siblings.iter().position(|&s| s == id);
+    match (ctrl, shift, anchor, here) {
+        (_, true, Some(from), Some(to)) => {
+            let (low, high) = (from.min(to), from.max(to));
+            for &signal in &siblings[low..=high] {
+                if !selection.contains(&signal) {
+                    selection.push(signal);
+                }
+            }
+        }
+        (true, _, _, _) => match selection.iter().position(|&s| s == id) {
+            Some(at) => {
+                selection.remove(at);
+            }
+            None => selection.push(id),
+        },
+        _ => *selection = vec![id],
+    }
+}
+
+/// The mark shown before a signal's name, and what it means.
+fn direction_icon(direction: PortDirection) -> (&'static str, &'static str) {
+    match direction {
+        // Emoji arrows: egui's built-in text font has no plain → or ←.
+        PortDirection::In => ("➡", "input port"),
+        PortDirection::Out => ("⬅", "output port"),
+        PortDirection::InOut => ("↔", "inout port"),
+        PortDirection::Signal => ("·", "signal"),
     }
 }
 
@@ -376,8 +463,18 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
             Some(RowKind::Signal { signal, in_group }) => {
                 let indent = if in_group { GROUP_INDENT } else { 0.0 };
                 let name_colour = signal.colour.colour(visuals.dark_mode).unwrap_or(visuals.text_color());
-                painter.with_clip_rect(columns.names).text(
-                    Pos2::new(columns.names.left() + 6.0 + indent, row_rect.center().y),
+                let names = painter.with_clip_rect(columns.names);
+                let left = columns.names.left() + 6.0 + indent;
+                let (icon, _) = direction_icon(wave.direction(signal.id));
+                names.text(
+                    Pos2::new(left, row_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    icon,
+                    FontId::proportional(14.0),
+                    visuals.weak_text_color(),
+                );
+                names.text(
+                    Pos2::new(left + ICON_WIDTH, row_rect.center().y),
                     Align2::LEFT_CENTER,
                     &signal.label,
                     FontId::proportional(14.0),
@@ -409,8 +506,8 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
 
     // Signals dragged from the tree and dropped here.
     let mut dropped = Vec::new();
-    if let Some(id) = response.dnd_release_payload::<SignalId>() {
-        dropped.push(*id);
+    if let Some(payload) = response.dnd_release_payload::<DraggedSignals>() {
+        dropped.extend(&payload.0);
     }
     dropped
 }
@@ -1149,6 +1246,22 @@ fn texts_to_try(value: &Value, radix: Radix) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_selection_with_ctrl_and_shift() {
+        let ids: Vec<SignalId> = (0..5).map(SignalId::from_index).collect();
+        let mut selection = Vec::new();
+        select_in_tree(&mut selection, ids[1], &ids, false, false);
+        assert_eq!(selection, [ids[1]]);
+        select_in_tree(&mut selection, ids[3], &ids, true, false);
+        assert_eq!(selection, [ids[1], ids[3]], "Ctrl adds");
+        select_in_tree(&mut selection, ids[1], &ids, true, false);
+        assert_eq!(selection, [ids[3]], "Ctrl again removes");
+        select_in_tree(&mut selection, ids[0], &ids, false, true);
+        assert_eq!(selection, [ids[3], ids[0], ids[1], ids[2]], "Shift selects the run");
+        select_in_tree(&mut selection, ids[4], &ids, false, false);
+        assert_eq!(selection, [ids[4]], "a plain click starts again");
+    }
     use studio_core::parse_logic_vector;
 
     fn logic(text: &str) -> Value {

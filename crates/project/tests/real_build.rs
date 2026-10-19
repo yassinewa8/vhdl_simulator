@@ -7,7 +7,27 @@
 use std::path::{Path, PathBuf};
 
 use nvc::{CancelToken, NvcInstall, OutputItem, locate_nvc};
-use project::{BuildEvent, BuildPlan, BuildSummary, Project, plan_build, run_build, run_testbench};
+use project::{BuildEvent, BuildPlan, BuildSummary, Project, plan_build, run_build};
+
+/// Simulations in these tests take turns. When several nvc runs started
+/// at the same moment, one occasionally failed with "fstWriterCreate
+/// failed" (seen twice in about 25 full test runs on Windows, never with
+/// one test alone), most likely the FST writer's temporary files
+/// colliding. The app only ever runs one simulation at a time.
+static ONE_SIMULATION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `run_testbench`, taking turns with the other tests.
+fn run_testbench(
+    project: &Project,
+    plan: &BuildPlan,
+    testbench: &project::TestbenchConfig,
+    install: &NvcInstall,
+    cancel: &CancelToken,
+    on_event: &mut dyn FnMut(BuildEvent),
+) -> Result<project::TestbenchOutcome, project::ProjectError> {
+    let _turn = ONE_SIMULATION_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    project::run_testbench(project, plan, testbench, install, cancel, on_event)
+}
 
 fn find_nvc_or_skip() -> Option<NvcInstall> {
     match locate_nvc(None) {
