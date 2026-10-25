@@ -30,6 +30,8 @@ pub struct OpenFile {
     pub changed_on_disk: bool,
     /// Why the last save failed, shown above the text until a save works.
     pub save_error: Option<String>,
+    /// A line (from 1) to select and scroll to next time it's shown.
+    pub go_to_line: Option<usize>,
 }
 
 impl OpenFile {
@@ -43,6 +45,7 @@ impl OpenFile {
             stamp: None,
             changed_on_disk: false,
             save_error: None,
+            go_to_line: None,
         };
         file.reload()?;
         Ok(file)
@@ -139,6 +142,15 @@ impl Editors {
         Ok(())
     }
 
+    /// Opens `path` (or switches to it) and selects line `line` (from 1).
+    pub fn open_at(&mut self, path: &Path, line: usize) -> std::io::Result<()> {
+        self.open(path)?;
+        if let Some(file) = self.files.get_mut(self.active) {
+            file.go_to_line = Some(line);
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn active_file(&mut self) -> Option<&mut OpenFile> {
         self.files.get_mut(self.active)
@@ -177,6 +189,22 @@ impl Editors {
 /// Where `needle` next appears in `text` after character `from`, ignoring
 /// case, as a range of character positions (what the text editor works
 /// in). Wraps round to the top. `None` if it isn't there at all.
+/// Line `line` (from 1) of `text` as a range of character positions,
+/// without its line break. A line past the end gives the last line.
+pub fn line_range(text: &str, line: usize) -> Range<usize> {
+    let mut start = 0;
+    for (number, content) in text.split('\n').enumerate() {
+        let length = content.chars().count();
+        if number + 1 == line.max(1) {
+            return start..start + length;
+        }
+        start += length + 1;
+    }
+    let last = text.rsplit('\n').next().unwrap_or("").chars().count();
+    let end = text.chars().count();
+    end - last..end
+}
+
 pub fn find_next(text: &str, needle: &str, from: usize) -> Option<Range<usize>> {
     if needle.is_empty() {
         return None;
@@ -239,6 +267,16 @@ mod tests {
         file.save().unwrap();
         assert!(!file.is_modified());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "-- new\r\nentity a is\r\nend;\r\n");
+    }
+
+    #[test]
+    fn line_ranges_count_characters() {
+        let text = "entity é is\n  port (x);\nend;";
+        assert_eq!(line_range(text, 1), 0..11);
+        assert_eq!(line_range(text, 2), 12..23);
+        assert_eq!(line_range(text, 3), 24..28);
+        assert_eq!(line_range(text, 99), 24..28, "past the end: the last line");
+        assert_eq!(line_range(text, 0), 0..11);
     }
 
     #[test]

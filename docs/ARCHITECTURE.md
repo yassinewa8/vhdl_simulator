@@ -68,6 +68,7 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 |---|---|
 | `config.rs` | `ProjectConfig` (serde) = `project.toml` schema; checks with clear messages. |
 | `files.rs` | Expand `files` globs per library, minus the `exclude` list. |
+| `declaration.rs` | `find_declaration(project, plan, "top_tb.dut.sig")`: follow the hierarchy to the entity, then find the declaring line (port/signal/constant) by text in its entity and architecture files. |
 | `hierarchy.rs` | `design_hierarchy(plan, top)`: tree of instances below a testbench, from the scanner's `instances` (label, parent entity, target). Architectures in separate files count; recursion is cut. |
 | `highlight.rs` | Splits VHDL into coloured pieces (keywords, types, comments, literals, numbers) for the editor; never fails on half-typed text. |
 | `edit.rs` | `remove_file`: edit project.toml in place with `toml_edit`, keeping comments. |

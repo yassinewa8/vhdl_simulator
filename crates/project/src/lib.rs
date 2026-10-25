@@ -8,6 +8,7 @@
 //! - `state`: fingerprints of compiled files, for incremental builds
 //! - `build`: planning and running a build, and running testbenches
 //! - `new_project`: a starting `project.toml` for a folder of VHDL files
+//! - `declaration`: from a waveform signal to the line declaring it
 //! - `hierarchy`: the design tree, testbench on top (from the sources)
 //! - `highlight`: splitting VHDL into coloured pieces for the editor
 //! - `edit`: changing `project.toml` in place, keeping the user's comments
@@ -17,6 +18,7 @@
 
 mod build;
 mod config;
+mod declaration;
 mod edit;
 mod files;
 mod hierarchy;
@@ -34,6 +36,7 @@ pub use build::{
     BuildEvent, BuildPlan, BuildSummary, PlannedFile, Project, TestbenchOutcome, plan_build,
     run_build, run_testbench,
 };
+pub use declaration::{Declaration, find_declaration};
 pub use edit::{add_files, add_testbenches, remove_file, remove_testbenches};
 pub use hierarchy::{HierarchyNode, design_hierarchy};
 pub use highlight::{Span, TokenKind, highlight};

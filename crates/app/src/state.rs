@@ -371,6 +371,34 @@ impl AppState {
         }
     }
 
+    /// Opens the file declaring the signal at `path` (as in a waveform,
+    /// e.g. `top_tb.dut.doubled`) at the declaring line.
+    pub fn go_to_declaration(&mut self, path: &str) {
+        let found = match &self.open {
+            Some(open) => match &open.plan {
+                Ok(plan) => project::find_declaration(&open.project, plan, path)
+                    .map(|declaration| (open.project.root.join(&declaration.file), declaration.line)),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let Some((file, line)) = found else {
+            let message = format!(
+                "Couldn't find where {path} is declared in this project's files (it may be in a library outside the project)"
+            );
+            self.session.note(&message, LogStyle::Warning);
+            self.show_messages(MessageTab::Output);
+            return;
+        };
+        match self.editors.open_at(&file, line) {
+            Ok(()) => self.tab = MainTab::Source,
+            Err(error) => {
+                self.session.note(&format!("Can't open {}: {error}", file.display()), LogStyle::Error);
+                self.show_messages(MessageTab::Output);
+            }
+        }
+    }
+
     /// Saves the file in editor tab `index`. The file list then shows it
     /// needs compiling. If saving fails, the tab shows why; returns false.
     pub fn save_source(&mut self, index: usize) -> bool {
@@ -708,6 +736,23 @@ mod tests {
         assert_eq!(state.selected_testbench().unwrap().top, "top_tb");
         assert_eq!(state.job.as_ref().unwrap().description, "Run top_tb");
         state.stop_job();
+    }
+
+    #[test]
+    fn go_to_declaration_opens_the_file_at_the_line() {
+        let folder = copy_of_project("three_libs", "app_go_to_declaration");
+        let mut state = AppState::new(RecentProjects::default());
+        state.open_project(&folder);
+
+        state.go_to_declaration("top_tb.dut.doubled");
+        assert_eq!(state.tab, MainTab::Source);
+        let file = state.editors.active_file().unwrap();
+        assert!(file.path.ends_with("a_top.vhd"), "{}", file.path.display());
+        let line = file.go_to_line.unwrap();
+        assert!(file.text.lines().nth(line - 1).unwrap().contains("signal doubled"));
+
+        state.go_to_declaration("top_tb.dut.u_adder.nothing");
+        assert_eq!(state.session.log.last().unwrap().style, LogStyle::Warning);
     }
 
     #[test]

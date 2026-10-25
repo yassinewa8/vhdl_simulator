@@ -89,6 +89,9 @@ pub struct WaveState {
     pub tree_filter: String,
     /// The signals matching `tree_filter`, worked out once per filter text.
     filter_cache: Option<(String, Vec<SignalId>)>,
+    /// A signal path whose declaration the user asked to see; the app
+    /// opens it (the wave view can't reach the editor itself).
+    pub go_to_declaration: Option<String>,
     /// Signals selected in the signal tree (Ctrl/Shift+click), to drag
     /// or add together.
     pub tree_selection: Vec<SignalId>,

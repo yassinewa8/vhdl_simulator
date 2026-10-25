@@ -207,3 +207,7 @@ Append new decisions at the bottom: date, what was decided, and why.
   main area (which now holds Waves and the file tabs), so messages and
   waves are visible together. It can be resized or hidden down to its tab
   row, and opens by itself on news (e.g. a failed build shows Problems).
+- **2026-10-25: Go to declaration** from a signal in the waves (right-click
+  -> Go to declaration): opens the declaring file in an editor tab with
+  the line selected. Found by following the source hierarchy and reading
+  the entity/architecture files' text, not by full VHDL parsing.

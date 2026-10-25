@@ -83,6 +83,9 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
     if !to_add.is_empty() {
         state.waves.add(&to_add, wake);
     }
+    if let Some(path) = state.waves.go_to_declaration.take() {
+        state.go_to_declaration(&path);
+    }
 
     // Debug overlay: how long this tab took to build, for the plan's
     // "stays smooth" rule. Drawn last so it sits on top.
@@ -798,6 +801,10 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
             }
         }
     });
+    if ui.button("Go to declaration").on_hover_text("Open the source file where it's declared").clicked() {
+        waves.go_to_declaration = Some(signal.path.clone());
+        ui.close();
+    }
     if ui.button("Remove signal").clicked() {
         waves.remove(row);
         ui.close();

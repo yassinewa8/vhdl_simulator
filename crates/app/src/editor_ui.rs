@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use project::{TokenKind, highlight};
 
-use crate::editor::find_next;
+use crate::editor::{find_next, line_range};
 use crate::state::{AppState, MainTab};
 
 /// Something waiting for the user to answer "save your changes?".
@@ -164,19 +164,29 @@ pub fn editor_view(ui: &mut egui::Ui, state: &mut AppState, find: &mut FindBar) 
             .map_or(0, |range| range.primary.index.0.max(range.secondary.index.0));
         match find_next(&file.text, &find.text, after) {
             Some(found) => {
-                let mut edit_state = TextEditState::load(ui.ctx(), editor_id).unwrap_or_default();
-                let range = CCursorRange::two(CCursor::new(found.start), CCursor::new(found.end));
-                edit_state.cursor.set_char_range(Some(range));
-                edit_state.store(ui.ctx(), editor_id);
-                ui.ctx().memory_mut(|memory| memory.request_focus(editor_id));
-                scroll_to = Some(found.start);
+                scroll_to = Some(select(ui, editor_id, found));
                 find.not_found = false;
             }
             None => find.not_found = true,
         }
     }
+    // Opened at a line (e.g. Go to declaration): select that line.
+    if let Some(line) = file.go_to_line.take() {
+        scroll_to = Some(select(ui, editor_id, line_range(&file.text, line)));
+    }
 
     text_area(ui, file, editable, editor_id, scroll_to);
+}
+
+/// Selects characters `range` in the editor and gives it the keyboard
+/// focus. Returns where to scroll to.
+fn select(ui: &egui::Ui, editor_id: egui::Id, range: std::ops::Range<usize>) -> usize {
+    let mut edit_state = TextEditState::load(ui.ctx(), editor_id).unwrap_or_default();
+    let cursors = CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end));
+    edit_state.cursor.set_char_range(Some(cursors));
+    edit_state.store(ui.ctx(), editor_id);
+    ui.ctx().memory_mut(|memory| memory.request_focus(editor_id));
+    range.start
 }
 
 /// The search field and its buttons.
