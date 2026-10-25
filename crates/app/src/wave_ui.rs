@@ -12,14 +12,15 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, S
 use studio_core::{Radix, SimTime, Value, format_value};
 use wave::{Bucket, PortDirection, ScopeId, ScopeKind, SignalId, SignalKind, Waveform};
 
+use crate::analog::Scale;
 use crate::cursors::{CursorLine, Cursors, frequency_text, line_to_grab, snap};
-use crate::state::AppState;
+use crate::row_layout::RowLayout;
+use crate::session::LogStyle;
+use crate::state::{AppState, MessageTab};
 use crate::timeline::Timeline;
 use crate::wave_list::{Drop, RowKind, RowRef};
 use crate::wave_state::{DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
 use crate::wave_style::{Level, Look, Palette, Style, WaveColour, level_of, style_of};
-use crate::analog::Scale;
-use crate::row_layout::RowLayout;
 
 /// Width of the signal names column.
 const NAMES_WIDTH: f32 = 180.0;
@@ -83,6 +84,7 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
         });
     egui::Panel::bottom("wave_cursor_bar").show(ui, |ui| cursor_bar(ui, &mut state.waves));
     let dropped = wave_canvas(ui, &mut state.waves);
+    save_picture(ui, state);
     to_add.extend(dropped);
     if !to_add.is_empty() {
         state.waves.add(&to_add, wake);
@@ -102,6 +104,50 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
         FontId::monospace(11.0),
         ui.visuals().weak_text_color(),
     );
+}
+
+/// Where the wave canvas's position is kept between frames.
+fn canvas_id() -> egui::Id {
+    egui::Id::new("wave canvas")
+}
+
+/// When the screenshot asked for by "Save image…" arrives: cuts out the
+/// wave view and saves it as a PNG, saying so in Output.
+fn save_picture(ui: &egui::Ui, state: &mut AppState) {
+    if state.waves.picture_file.is_none() {
+        return;
+    }
+    let screenshot = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::Screenshot { image, .. } => Some(image.clone()),
+            _ => None,
+        })
+    });
+    let Some(screenshot) = screenshot else {
+        // The screenshot comes back in a later frame; keep frames coming
+        // until it does (an idle window wouldn't draw any).
+        ui.ctx().request_repaint();
+        return;
+    };
+    let Some(file) = state.waves.picture_file.take() else { return };
+
+    // The canvas, in screen points, kept inside the screenshot.
+    let scale = ui.ctx().pixels_per_point();
+    let whole = Rect::from_min_size(
+        Pos2::ZERO,
+        Vec2::new(screenshot.size[0] as f32, screenshot.size[1] as f32) / scale,
+    );
+    let area = ui.ctx().data(|data| data.get_temp::<Rect>(canvas_id())).unwrap_or(whole).intersect(whole);
+    let picture = screenshot.region(&area, Some(scale));
+    let pixels: Vec<u8> = picture.pixels.iter().flat_map(|colour| colour.to_array()).collect();
+    let (width, height) = (picture.size[0] as u32, picture.size[1] as u32);
+    match crate::png_export::save_png(&file, width, height, &pixels) {
+        Ok(()) => state.session.note(&format!("Saved a picture of the waves to {}", file.display()), LogStyle::Note),
+        Err(error) => {
+            state.session.note(&format!("Couldn't save {}: {error}", file.display()), LogStyle::Error);
+            state.show_messages(MessageTab::Output);
+        }
+    }
 }
 
 fn waker(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
@@ -141,6 +187,26 @@ fn toolbar(ui: &mut egui::Ui, waves: &mut WaveState) {
             .clicked()
         {
             waves.reload(waker(ui.ctx()));
+        }
+        if ui
+            .add_enabled(has_wave && waves.picture_file.is_none(), egui::Button::new("Save image…"))
+            .on_hover_text("Save the names, values and waves as they are on screen, as a PNG picture")
+            .clicked()
+        {
+            let suggested = waves
+                .path()
+                .and_then(|path| path.file_stem().map(|stem| format!("{}.png", stem.to_string_lossy())))
+                .unwrap_or_else(|| "waves.png".to_string());
+            if let Some(file) = rfd::FileDialog::new()
+                .set_title("Save the wave view as a picture")
+                .add_filter("PNG picture", &["png"])
+                .set_file_name(suggested)
+                .save_file()
+            {
+                waves.picture_file = Some(file);
+                // The picture arrives in a later frame (see `save_picture`).
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
         }
         if waves.is_opening() {
             ui.spinner();
@@ -401,6 +467,8 @@ impl Columns {
 /// dropped onto it.
 fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    // Remembered for cutting the wave view out of a screenshot.
+    ui.ctx().data_mut(|data| data.insert_temp(canvas_id(), rect));
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals().clone();
     let palette = Palette::for_theme(visuals.dark_mode);

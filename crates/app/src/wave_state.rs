@@ -92,6 +92,9 @@ pub struct WaveState {
     pub tree_filter: String,
     /// The signals matching `tree_filter`, worked out once per filter text.
     filter_cache: Option<(String, Vec<SignalId>)>,
+    /// Where to save a picture of the wave view, once the window's
+    /// screenshot (asked for when the file was chosen) arrives.
+    pub picture_file: Option<PathBuf>,
     /// A signal path whose declaration the user asked to see; the app
     /// opens it (the wave view can't reach the editor itself).
     pub go_to_declaration: Option<String>,

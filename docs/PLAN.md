@@ -222,3 +222,7 @@ Append new decisions at the bottom: date, what was decided, and why.
   values in view, range labelled; U/X show as a red line. Signed radix
   plots two's complement. When zoomed out, each pixel column plots its
   last value (short peaks between can be missed).
+- **2026-10-25: Save image... in the Waves toolbar** saves the wave view
+  (names, values, ruler, waves) as a PNG: a window screenshot cut to the
+  wave canvas, written with the `png` crate (MIT OR Apache-2.0, already
+  used by eframe).

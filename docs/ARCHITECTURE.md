@@ -108,6 +108,7 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs` /
 | `wave_style.rs` | How values look (`Look`, `Level`), `Palette` (dark/light), per-signal `WaveColour`. |
 | `layout.rs` | Wave view layout ↔ TOML (signals by path), capture/restore. |
 | `row_layout.rs` | Row positions when rows differ in height (`index_at`, `position_at` for dragging). Every wave-view row calculation goes through it. |
+| `png_export.rs` | `save_png`: RGBA pixels to a PNG file (for Save image...). |
 | `analog.rs` | Value -> number (unsigned/two's complement/real) and number -> height (`Scale`) for the analog display. |
 | `wave_ui.rs` | Draws the Waves tab: tree + search, names/values columns, ruler, waves (per-pixel summary), cursors, menus, all mouse/keyboard handling. |
 
@@ -250,6 +251,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Opening a waveform saves a `<file>.layout.toml` next to it once you add
   signals. GUI checks on fixtures must use copies (one slipped into a
   commit once); `.gitignore` now blocks them in `tests/fixtures`.
+
+- egui screenshots (`ViewportCommand::Screenshot`) arrive as
+  `Event::Screenshot` in a *later* frame; request repaints until then or an
+  idle window never gets it.
 
 ## 6. Ideas and loose ends noted along the way
 

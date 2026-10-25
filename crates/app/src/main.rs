@@ -12,6 +12,7 @@ mod cursors;
 mod editor;
 mod editor_ui;
 mod layout;
+mod png_export;
 mod recent;
 mod row_layout;
 mod session;

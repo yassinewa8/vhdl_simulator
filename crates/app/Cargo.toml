@@ -12,6 +12,7 @@ project.workspace = true
 wave.workspace = true
 eframe.workspace = true
 rfd.workspace = true
+png.workspace = true
 serde.workspace = true
 toml.workspace = true
 
