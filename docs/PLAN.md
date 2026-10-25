@@ -203,3 +203,7 @@ Append new decisions at the bottom: date, what was decided, and why.
   without a VHPI plugin (licensing grey area, not approved). Back to the
   one-click Run; right-click a testbench file (or the top of a hierarchy
   tree) -> Run. Revisit if nvc's interactive shell gains waveform output.
+- **2026-10-25: Output and Problems moved to a bottom panel** under the
+  main area (which now holds Waves and the file tabs), so messages and
+  waves are visible together. It can be resized or hidden down to its tab
+  row, and opens by itself on news (e.g. a failed build shows Problems).

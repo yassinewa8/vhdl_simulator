@@ -66,7 +66,7 @@ pub fn tab_buttons(ui: &mut egui::Ui, state: &mut AppState, close_request: &mut 
 fn close_tab(state: &mut AppState, index: usize) {
     state.editors.close(index);
     if state.editors.files.is_empty() && state.tab == MainTab::Source {
-        state.tab = MainTab::Output;
+        state.tab = MainTab::Waves;
     }
 }
 

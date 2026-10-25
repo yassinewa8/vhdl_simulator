@@ -205,7 +205,7 @@ fn empty_message(ui: &mut egui::Ui, waves: &WaveState) {
     if let Some(error) = &waves.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
     } else if !waves.is_opening() {
-        ui.label("Run a testbench to see its waveform here, or use File → Open waveform… (or drop a .fst/.vcd file on the window).");
+        ui.label("Run a testbench to see its waveform here, or use File > Open waveform… (or drop a .fst/.vcd file on the window).");
     }
 }
 

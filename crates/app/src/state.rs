@@ -33,11 +33,18 @@ pub struct OpenProject {
 /// Which view fills the main area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainTab {
-    Output,
-    Problems,
     Waves,
     /// The source file in the active editor tab (`AppState::editors`).
     Source,
+}
+
+/// Which list the bottom panel shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageTab {
+    /// Everything nvc printed, and our own notes.
+    Output,
+    /// Warnings and errors, one per line.
+    Problems,
 }
 
 /// Everything the window shows, and what it's doing.
@@ -53,6 +60,10 @@ pub struct AppState {
     pub selected_file: Option<PathBuf>,
     pub selected_problem: Option<usize>,
     pub tab: MainTab,
+    /// The bottom panel: which list, and whether it's open (shown below
+    /// the main area whatever that shows).
+    pub messages: MessageTab,
+    pub messages_open: bool,
     /// Library folders in `~/.nvc/lib`, for the Libraries menu.
     pub installed: Vec<String>,
     /// The Waves tab.
@@ -74,7 +85,9 @@ impl AppState {
             selected_testbench: 0,
             selected_file: None,
             selected_problem: None,
-            tab: MainTab::Output,
+            tab: MainTab::Waves,
+            messages: MessageTab::Output,
+            messages_open: true,
             installed: Vec::new(),
             waves: WaveState::default(),
             editors: Editors::default(),
@@ -270,7 +283,7 @@ impl AppState {
             entries.push(entry);
         }
         if entries.is_empty() {
-            self.tab = MainTab::Output;
+            self.show_messages(MessageTab::Output);
             return;
         }
 
@@ -293,6 +306,12 @@ impl AppState {
             }
             Err(error) => self.report_error(&error),
         }
+    }
+
+    /// Opens the bottom panel at `tab` (e.g. after a failed build).
+    pub fn show_messages(&mut self, tab: MessageTab) {
+        self.messages = tab;
+        self.messages_open = true;
     }
 
     /// Takes a file out of the project (it stays on disk), keeping the
@@ -347,7 +366,7 @@ impl AppState {
             Err(error) => {
                 self.session
                     .note(&format!("Can't open {}: {error}", full_path.display()), LogStyle::Error);
-                self.tab = MainTab::Output;
+                self.show_messages(MessageTab::Output);
             }
         }
     }
@@ -429,7 +448,7 @@ impl AppState {
         };
         self.session.begin_job(&job.description());
         self.selected_problem = None;
-        self.tab = MainTab::Output;
+        self.show_messages(MessageTab::Output);
         self.job = Some(RunningJob::start(job, context, self.wake_fn()));
     }
 
@@ -455,7 +474,7 @@ impl AppState {
         self.refresh_installed();
         if self.session.error_count() > 0 {
             // After a failed build or run, show the errors straight away.
-            self.tab = MainTab::Problems;
+            self.show_messages(MessageTab::Problems);
         } else if let (true, Some(wave_file)) = (outcome.succeeded, &outcome.wave_file) {
             // After a successful run, show its waveform.
             self.open_run_waveform(wave_file);
@@ -483,7 +502,7 @@ impl AppState {
         for line in error.to_string().lines() {
             self.session.note(line, LogStyle::Error);
         }
-        self.tab = MainTab::Output;
+        self.show_messages(MessageTab::Output);
     }
 }
 
@@ -621,7 +640,7 @@ mod tests {
         assert!(needs(&state), "the file list shows it needs compiling");
 
         state.open_source(Path::new("src/no_such_file.vhd"));
-        assert_eq!(state.tab, MainTab::Output);
+        assert_eq!(state.messages, MessageTab::Output);
         assert_eq!(state.session.log.last().unwrap().style, LogStyle::Error);
     }
 
@@ -793,7 +812,7 @@ mod tests {
         run_to_completion(&mut state, Job::Build { force: false });
 
         assert!(!state.session.last_outcome.as_ref().unwrap().succeeded);
-        assert_eq!(state.tab, MainTab::Problems);
+        assert_eq!(state.messages, MessageTab::Problems);
         assert!(state.session.error_count() >= 1);
         state.select_problem(0);
         assert_eq!(state.selected_file.as_deref(), Some(Path::new("src/b_adder.vhd")));

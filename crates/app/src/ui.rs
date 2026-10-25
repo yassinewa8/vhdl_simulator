@@ -15,7 +15,7 @@ use project::{HierarchyNode, PlannedFile, design_hierarchy};
 use crate::editor_ui::{CloseRequest, FindBar};
 use crate::recent::RecentProjects;
 use crate::session::{LogStyle, Problem};
-use crate::state::{AppState, MainTab, files_by_library, same_file};
+use crate::state::{AppState, MainTab, MessageTab, files_by_library, same_file};
 use crate::worker::Job;
 
 /// Key under which the recent projects list is saved between runs.
@@ -279,7 +279,7 @@ impl StudioApp {
             None if clicked => {
                 let message = nvc::InstallError::NoQuartus { given: None }.to_string();
                 self.state.session.note(&format!("Quartus libraries not installed: {message}"), LogStyle::Warning);
-                self.state.tab = MainTab::Output;
+                self.state.show_messages(MessageTab::Output);
             }
             None => {}
         }
@@ -527,40 +527,55 @@ impl StudioApp {
         }
     }
 
+    /// Waves and the source files open in tabs.
     fn main_area(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.state.tab, MainTab::Output, "Output");
-            let problems = &self.state.session.problems;
-            let label = if problems.is_empty() {
-                "Problems".to_string()
-            } else {
-                format!("Problems ({})", problems.len())
-            };
-            ui.selectable_value(&mut self.state.tab, MainTab::Problems, label);
             ui.selectable_value(&mut self.state.tab, MainTab::Waves, "Waves");
             crate::editor_ui::tab_buttons(ui, &mut self.state, &mut self.close_request);
-            if self.state.tab == MainTab::Output {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Clear").clicked() {
-                        self.state.session.clear_log();
-                    }
-                });
-            }
         });
         ui.separator();
 
         match self.state.tab {
-            MainTab::Output => self.output_view(ui),
-            MainTab::Problems => self.problems_view(ui),
             MainTab::Waves => crate::wave_ui::waves_tab(ui, &mut self.state),
             MainTab::Source => crate::editor_ui::editor_view(ui, &mut self.state, &mut self.find),
+        }
+    }
+
+    /// The bottom panel: Output or Problems, which can be hidden.
+    fn messages_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let state = &mut self.state;
+            let problems = state.session.problems.len();
+            let label = if problems == 0 { "Problems".to_string() } else { format!("Problems ({problems})") };
+            for (tab, label) in [(MessageTab::Output, "Output".to_string()), (MessageTab::Problems, label)] {
+                if ui.selectable_label(state.messages_open && state.messages == tab, label).clicked() {
+                    state.show_messages(tab);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (text, hint) = if state.messages_open { ("Hide", "Hide this panel") } else { ("Show", "Show this panel") };
+                if ui.small_button(text).on_hover_text(hint).clicked() {
+                    state.messages_open = !state.messages_open;
+                }
+                if state.messages_open && state.messages == MessageTab::Output && ui.small_button("Clear").clicked() {
+                    state.session.clear_log();
+                }
+            });
+        });
+        if !self.state.messages_open {
+            return;
+        }
+        ui.separator();
+        match self.state.messages {
+            MessageTab::Output => self.output_view(ui),
+            MessageTab::Problems => self.problems_view(ui),
         }
     }
 
     fn output_view(&self, ui: &mut egui::Ui) {
         let log = &self.state.session.log;
         if log.is_empty() && self.state.open.is_none() {
-            ui.label("Open a project (File → Open project…) or create one from a folder of VHDL files (File → New project…).");
+            ui.label("Open a project (File > Open project…) or create one from a folder of VHDL files (File > New project…).");
             return;
         }
         let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
@@ -647,6 +662,16 @@ impl eframe::App for StudioApp {
             .resizable(true)
             .default_size(280.0)
             .show(ui, |ui| self.file_panel(ui));
+        // After the file list, so it sits under the main area only. Hidden,
+        // it shrinks to its tab row.
+        // Open and hidden are separate panels, so reopening brings back
+        // the height it had, not the hidden one.
+        let messages_id = if self.state.messages_open { "messages" } else { "messages_hidden" };
+        egui::Panel::bottom(messages_id)
+            .resizable(self.state.messages_open)
+            .default_size(220.0)
+            .min_size(if self.state.messages_open { 120.0 } else { 0.0 })
+            .show(ui, |ui| self.messages_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| self.main_area(ui));
         crate::editor_ui::unsaved_changes_dialog(&ctx, &mut self.state, &mut self.close_request, &mut self.allow_close);
     }
