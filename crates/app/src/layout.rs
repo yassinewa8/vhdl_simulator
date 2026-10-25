@@ -93,6 +93,13 @@ pub struct SignalLayout {
     pub radix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<String>,
+    /// Shown as an analog trace.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub analog: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Layout {
@@ -215,6 +222,7 @@ fn signal_layout(signal: &DisplayedSignal) -> SignalLayout {
         name: (signal.label != signal.original_name()).then(|| signal.label.clone()),
         radix: Some(radix_key(signal.radix).to_string()),
         colour: (signal.colour != WaveColour::Default).then(|| colour_key(signal.colour).to_string()),
+        analog: signal.analog,
     }
 }
 
@@ -236,6 +244,7 @@ fn displayed_signal(wave: &Waveform, id: SignalId, layout: &SignalLayout) -> Dis
         path: info.path,
         is_bit,
         colour: layout.colour.as_deref().and_then(colour_from_key).unwrap_or_default(),
+        analog: layout.analog,
     }
 }
 
@@ -327,6 +336,7 @@ mod tests {
                     name: None,
                     radix: Some("binary".to_string()),
                     colour: Some("yellow".to_string()),
+                    analog: false,
                 }),
                 RowLayout::Divider { label: "bus".to_string() },
                 RowLayout::Group {
@@ -337,6 +347,7 @@ mod tests {
                         name: Some("serial out".to_string()),
                         radix: None,
                         colour: None,
+                        analog: true,
                     }],
                 },
             ],

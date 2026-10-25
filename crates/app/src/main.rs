@@ -7,11 +7,13 @@
 //! - `recent`: the recent projects list
 //! - `ui`: drawing the window with egui
 
+mod analog;
 mod cursors;
 mod editor;
 mod editor_ui;
 mod layout;
 mod recent;
+mod row_layout;
 mod session;
 mod state;
 mod timeline;

@@ -217,3 +217,8 @@ Append new decisions at the bottom: date, what was decided, and why.
   crate a bit is a signal id of its own whose changes are worked out from
   the bus on first use, so drawing, cursor values and edge jumps work
   unchanged.
+- **2026-10-25: Analog display** (right-click a bus or real -> Analog
+  display): a 3x taller row with the value as a stepped line, scaled to the
+  values in view, range labelled; U/X show as a red line. Signed radix
+  plots two's complement. When zoomed out, each pixel column plots its
+  last value (short peaks between can be missed).

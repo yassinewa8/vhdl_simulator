@@ -18,6 +18,8 @@ use crate::timeline::Timeline;
 use crate::wave_list::{Drop, RowKind, RowRef};
 use crate::wave_state::{DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
 use crate::wave_style::{Level, Look, Palette, Style, WaveColour, level_of, style_of};
+use crate::analog::Scale;
+use crate::row_layout::RowLayout;
 
 /// Width of the signal names column.
 const NAMES_WIDTH: f32 = 180.0;
@@ -34,6 +36,8 @@ const PRIMARY_CURSOR: Color32 = Color32::from_rgb(0xff, 0xd7, 0x40);
 const SECONDARY_CURSOR: Color32 = Color32::from_rgb(0x40, 0xc8, 0xe0);
 const RULER_HEIGHT: f32 = 24.0;
 const ROW_HEIGHT: f32 = 24.0;
+/// An analog row is three digital rows tall.
+const ANALOG_ROW_HEIGHT: f32 = 72.0;
 /// How far signals inside a group are indented in the names column.
 const GROUP_INDENT: f32 = 14.0;
 /// Space above and below a wave inside its row.
@@ -451,13 +455,16 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
 
     let wave = waves.wave.as_ref().expect("checked by the caller");
     let rows = waves.list.rows();
-    let first_row = (waves.row_scroll / ROW_HEIGHT).floor().max(0.0) as usize;
+    let layout = row_layout(waves);
+    // The first row not entirely scrolled away above.
+    let first_row = (0..rows.len()).find(|&index| layout.top(index + 1) > waves.row_scroll).unwrap_or(rows.len());
     for (index, &row) in rows.iter().enumerate().skip(first_row) {
-        let top = rows_top + index as f32 * ROW_HEIGHT - waves.row_scroll;
+        let top = rows_top + layout.top(index) - waves.row_scroll;
         if top > rect.bottom() {
             break; // the rest are below the window
         }
-        let row_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(rect.right(), top + ROW_HEIGHT));
+        let height = layout.height(index);
+        let row_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(rect.right(), top + height));
         if waves.is_selected(row) {
             let strength = if waves.selected == Some(row) { 0.4 } else { 0.25 };
             painter.rect_filled(row_rect, 0.0, visuals.selection.bg_fill.gamma_multiply(strength));
@@ -490,8 +497,12 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
                 {
                     draw_cursor_value(&painter, &palette, &value, signal, columns.values, row_rect.center().y);
                 }
-                let wave_row = Rect::from_min_max(Pos2::new(columns.waves.left(), top), Pos2::new(columns.waves.right(), top + ROW_HEIGHT));
-                draw_signal(&painter, &visuals, wave, signal, &waves.timeline, wave_row);
+                let wave_row = Rect::from_min_max(Pos2::new(columns.waves.left(), top), Pos2::new(columns.waves.right(), top + height));
+                if signal.analog {
+                    draw_analog(&painter, &visuals, wave, signal, &waves.timeline, wave_row);
+                } else {
+                    draw_signal(&painter, &visuals, wave, signal, &waves.timeline, wave_row);
+                }
             }
             Some(RowKind::Divider(label)) => draw_divider(&painter, &visuals, row_rect, columns.names, label),
             Some(RowKind::GroupHeader { name, collapsed, count }) => {
@@ -501,12 +512,12 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
         }
     }
     if let Some(drop) = waves.row_drop {
-        draw_drop_guide(&painter, &visuals, &rows, drop, rect, rows_top - waves.row_scroll);
+        draw_drop_guide(&painter, &visuals, &rows, &layout, drop, rect, rows_top - waves.row_scroll);
     }
     draw_cursors(&painter, &visuals, &waves.cursors, &waves.timeline, columns.waves);
     if let Some((time, row)) = waves.hover_snap {
-        let top = rows_top + row as f32 * ROW_HEIGHT - waves.row_scroll;
-        draw_snap_hint(&painter, columns.waves.left() + waves.timeline.x_of(time), top);
+        let top = rows_top + layout.top(row) - waves.row_scroll;
+        draw_snap_hint(&painter, columns.waves.left() + waves.timeline.x_of(time), top, layout.height(row));
     }
 
     // Signals dragged from the tree and dropped here.
@@ -529,10 +540,10 @@ fn draw_cursor_value(painter: &egui::Painter, palette: &Palette, value: &Value, 
 
 /// Where a click would snap to: a short line through the row with a dot
 /// on the edge, in the cursor's colour but fainter.
-fn draw_snap_hint(painter: &egui::Painter, x: f32, row_top: f32) {
+fn draw_snap_hint(painter: &egui::Painter, x: f32, row_top: f32, row_height: f32) {
     let colour = PRIMARY_CURSOR.gamma_multiply(0.7);
-    painter.line_segment([Pos2::new(x, row_top), Pos2::new(x, row_top + ROW_HEIGHT)], Stroke::new(1.0, colour));
-    painter.circle_filled(Pos2::new(x, row_top + ROW_HEIGHT / 2.0), 3.0, colour);
+    painter.line_segment([Pos2::new(x, row_top), Pos2::new(x, row_top + row_height)], Stroke::new(1.0, colour));
+    painter.circle_filled(Pos2::new(x, row_top + row_height / 2.0), 3.0, colour);
 }
 
 /// The two cursors and the markers, as vertical lines over the waves.
@@ -672,18 +683,26 @@ fn draw_group_header(painter: &egui::Painter, visuals: &egui::Visuals, names: Re
 
 /// Where a dragged row will land: a line in the gap, or an outline around
 /// the group it will join.
-fn draw_drop_guide(painter: &egui::Painter, visuals: &egui::Visuals, rows: &[RowRef], drop: Drop, rect: Rect, rows_origin: f32) {
+fn draw_drop_guide(
+    painter: &egui::Painter,
+    visuals: &egui::Visuals,
+    rows: &[RowRef],
+    layout: &RowLayout,
+    drop: Drop,
+    rect: Rect,
+    rows_origin: f32,
+) {
     let colour = visuals.selection.stroke.color;
     match drop {
         Drop::Before(before) => {
             let gap = before.and_then(|b| rows.iter().position(|&r| r == b)).unwrap_or(rows.len());
-            let y = rows_origin + gap as f32 * ROW_HEIGHT;
+            let y = rows_origin + layout.top(gap);
             painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(2.0, colour));
         }
         Drop::IntoGroup(item) => {
             if let Some(index) = rows.iter().position(|&r| r == RowRef::top(item)) {
-                let top = rows_origin + index as f32 * ROW_HEIGHT;
-                let outline = Rect::from_min_max(Pos2::new(rect.left() + 1.0, top), Pos2::new(rect.right() - 1.0, top + ROW_HEIGHT));
+                let top = rows_origin + layout.top(index);
+                let outline = Rect::from_min_max(Pos2::new(rect.left() + 1.0, top), Pos2::new(rect.right() - 1.0, top + layout.height(index)));
                 painter.rect_stroke(outline, 2.0, Stroke::new(2.0, colour), egui::StrokeKind::Inside);
             }
         }
@@ -692,8 +711,15 @@ fn draw_drop_guide(painter: &egui::Painter, visuals: &egui::Visuals, rows: &[Row
 
 /// The on-screen row (counting from the top of the list) at height `y`.
 fn row_index_at(waves: &WaveState, columns: &Columns, y: f32) -> Option<usize> {
-    let row = ((y - columns.names.top() - RULER_HEIGHT + waves.row_scroll) / ROW_HEIGHT).floor();
-    (row >= 0.0 && (row as usize) < waves.list.rows().len()).then_some(row as usize)
+    row_layout(waves).index_at(y - columns.names.top() - RULER_HEIGHT + waves.row_scroll)
+}
+
+/// Where the rows sit: analog rows are taller.
+fn row_layout(waves: &WaveState) -> RowLayout {
+    RowLayout::new(waves.list.rows().into_iter().map(|row| match waves.list.signal(row) {
+        Some(signal) if signal.analog => ANALOG_ROW_HEIGHT,
+        _ => ROW_HEIGHT,
+    }))
 }
 
 /// The row at height `y`.
@@ -778,6 +804,15 @@ fn several_rows_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
 /// Radix, colour, name and removal for one signal row.
 fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     let bits_shown = waves.bits_shown(row);
+    // Buses and reals have numbers to plot; enums and single bits don't.
+    let numeric = match (&waves.wave, waves.list.signal(row)) {
+        (Some(wave), Some(signal)) => match wave.signal(signal.id).kind {
+            SignalKind::Logic { width } => width > 1,
+            SignalKind::Real => true,
+            SignalKind::Text => false,
+        },
+        _ => false,
+    };
     let Some(signal) = waves.list.signal_mut(row) else { return };
     ui.label("Name:");
     ui.text_edit_singleline(&mut signal.label);
@@ -796,6 +831,10 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
                 }
             }
         });
+    }
+    if numeric {
+        ui.checkbox(&mut signal.analog, "Analog display")
+            .on_hover_text("Draw the value as a line graph (using the radix's signed/unsigned)");
     }
     ui.menu_button(format!("Colour: {}", signal.colour.name()), |ui| {
         for colour in WaveColour::ALL {
@@ -857,7 +896,7 @@ fn handle_mouse_and_keys(ui: &egui::Ui, response: &egui::Response, waves: &mut W
             }
         } else if scroll.y != 0.0 {
             // Over the names and values, scrolling moves up and down the list.
-            let content = waves.list.rows().len() as f32 * ROW_HEIGHT;
+            let content = row_layout(waves).total();
             let visible = columns.names.height() - RULER_HEIGHT;
             waves.row_scroll = (waves.row_scroll - scroll.y).clamp(0.0, (content - visible).max(0.0));
         }
@@ -964,7 +1003,7 @@ fn drag_rows(ui: &egui::Ui, response: &egui::Response, waves: &mut WaveState, co
     let Some(moving) = waves.row_drag else { return };
     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     if let Some(p) = response.interact_pointer_pos() {
-        let position = (p.y - columns.names.top() - RULER_HEIGHT + waves.row_scroll) / ROW_HEIGHT;
+        let position = row_layout(waves).position_at(p.y - columns.names.top() - RULER_HEIGHT + waves.row_scroll);
         waves.row_drop = Some(waves.list.drop_target(moving, position));
     }
     if response.drag_stopped() {
@@ -1060,6 +1099,74 @@ fn draw_ruler(painter: &egui::Painter, visuals: &egui::Visuals, timeline: &Timel
 }
 
 /// Draws one signal across `row` (the wave part of its row).
+/// A signal as a line graph of its value, like a scope trace of a DAC fed
+/// with the bus, scaled to the values in view. Values with no number
+/// (U, X ...) are a red line across the middle.
+fn draw_analog(
+    painter: &egui::Painter,
+    visuals: &egui::Visuals,
+    wave: &Waveform,
+    signal: &DisplayedSignal,
+    timeline: &Timeline,
+    row: Rect,
+) {
+    let visible = timeline.visible(row.width());
+    let x_start = row.left() + timeline.x_of(visible.start);
+    let x_end = row.left() + timeline.x_of(visible.end);
+    let pixels = (x_end - x_start).ceil().max(0.0) as usize;
+    let Some(summary) = wave.summary(signal.id, visible, pixels) else {
+        painter.text(row.left_center() + Vec2::new(6.0, 0.0), Align2::LEFT_CENTER, "loading…", FontId::proportional(12.0), visuals.weak_text_color());
+        return;
+    };
+    let signed = signal.radix == Radix::Signed;
+    let number = |value: &Value| crate::analog::as_number(value, signed);
+
+    // Steps: from each x on, the value (as a number, if it has one). When
+    // a pixel column holds many changes, its last value stands for them.
+    let mut steps: Vec<(f32, Option<f64>)> = vec![(x_start, summary.start.as_ref().and_then(number))];
+    for (column, bucket) in summary.buckets.iter().enumerate() {
+        let column_x = x_start + column as f32;
+        match bucket {
+            Bucket::Quiet => {}
+            Bucket::One(change) => {
+                let x = (row.left() + timeline.x_of(change.time)).clamp(column_x, column_x + 1.0);
+                steps.push((x, number(&change.value)));
+            }
+            Bucket::Many { last_value, .. } => steps.push((column_x + 0.5, number(last_value))),
+        }
+    }
+    if summary.start.is_none() && steps.len() > 1 {
+        steps.remove(0); // nothing before the first change
+    }
+
+    let palette = Palette::for_theme(visuals.dark_mode).with_signal_colour(signal.colour, visuals.dark_mode);
+    let Some(scale) = Scale::of(steps.iter().filter_map(|&(_, value)| value)) else { return };
+    let (top, bottom) = (row.top() + ROW_PADDING + 6.0, row.bottom() - ROW_PADDING - 6.0);
+    let line = Stroke::new(1.5, palette.strong);
+    let middle = (top + bottom) / 2.0;
+    for (index, &(x, value)) in steps.iter().enumerate() {
+        let next_x = steps.get(index + 1).map_or(x_end, |&(next, _)| next).min(x_end);
+        match value {
+            Some(value) => {
+                let y = scale.y(value, top, bottom);
+                painter.line_segment([Pos2::new(x, y), Pos2::new(next_x, y)], line);
+                // The step up or down to the next value.
+                if let Some(&(_, Some(next))) = steps.get(index + 1) {
+                    painter.line_segment([Pos2::new(next_x, y), Pos2::new(next_x, scale.y(next, top, bottom))], line);
+                }
+            }
+            None => {
+                painter.line_segment([Pos2::new(x, middle), Pos2::new(next_x, middle)], Stroke::new(2.0, palette.unknown));
+            }
+        }
+    }
+    // The range shown, top and bottom left.
+    let label = |number: f64| if number.fract() == 0.0 { format!("{number:.0}") } else { format!("{number:.3}") };
+    let small = FontId::monospace(10.0);
+    painter.text(Pos2::new(row.left() + 3.0, row.top() + 2.0), Align2::LEFT_TOP, label(scale.high), small.clone(), visuals.weak_text_color());
+    painter.text(Pos2::new(row.left() + 3.0, row.bottom() - 2.0), Align2::LEFT_BOTTOM, label(scale.low), small, visuals.weak_text_color());
+}
+
 fn draw_signal(
     painter: &egui::Painter,
     visuals: &egui::Visuals,

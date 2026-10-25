@@ -29,6 +29,9 @@ pub struct DisplayedSignal {
     /// True for one-bit logic signals, drawn as a line rather than a bus.
     pub is_bit: bool,
     pub colour: WaveColour,
+    /// Drawn as a line graph of its value (a bus as a number, or a real)
+    /// in a taller row, instead of as a bus.
+    pub analog: bool,
 }
 
 impl DisplayedSignal {
@@ -519,6 +522,7 @@ fn displayed(wave: &Waveform, id: SignalId) -> DisplayedSignal {
         radix: default_radix(info.vhdl_type.as_deref(), width),
         is_bit,
         colour: WaveColour::Default,
+        analog: false,
     }
 }
 

@@ -15,3 +15,6 @@ work/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Layouts the app saves next to a waveform you open; never part of the fixtures.
+tests/fixtures/**/*.layout.toml

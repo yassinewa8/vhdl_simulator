@@ -521,6 +521,7 @@ mod tests {
             radix: Radix::Hex,
             is_bit: false,
             colour: WaveColour::Default,
+            analog: false,
         }
     }
 
