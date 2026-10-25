@@ -211,3 +211,9 @@ Append new decisions at the bottom: date, what was decided, and why.
   -> Go to declaration): opens the declaring file in an editor tab with
   the line selected. Found by following the source hierarchy and reading
   the entity/architecture files' text, not by full VHDL parsing.
+- **2026-10-25: Buses expand into bits** (right-click -> Expand bits): the
+  bits appear indented under the bus as rows of their own, named by VHDL
+  index (`data(7)` ... `data(0)`), and are saved in layouts. In the wave
+  crate a bit is a signal id of its own whose changes are worked out from
+  the bus on first use, so drawing, cursor values and edge jumps work
+  unchanged.

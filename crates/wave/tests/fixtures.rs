@@ -236,3 +236,43 @@ fn missing_or_bad_files_give_errors() {
     let not_a_wave = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vhdl/counter.vhd");
     assert!(Waveform::open(&not_a_wave).is_err());
 }
+
+#[test]
+fn a_bus_can_be_split_into_bits() {
+    for file in ["types_tb.fst", "types_tb.vcd"] {
+        let wave = open_and_load_all(file);
+        let bus = wave.find_signal("types_tb.bus8").unwrap();
+        let bits = wave.bits(bus);
+        assert_eq!(bits.len(), 8, "{file}");
+        // Leftmost first, named by their VHDL index (7 downto 0).
+        let names: Vec<String> = bits.iter().map(|&bit| wave.signal(bit).name).collect();
+        assert_eq!(names[0], "bus8(7)", "{file}");
+        assert_eq!(names[7], "bus8(0)", "{file}");
+        assert_eq!(wave.signal(bits[0]).path, "types_tb.bus8(7)", "{file}");
+        assert_eq!(wave.signal(bits[0]).kind, SignalKind::Logic { width: 1 }, "{file}");
+        assert_eq!(wave.bus_of(bits[3]), Some(bus), "{file}");
+        assert!(wave.is_loaded(bits[3]), "{file}");
+
+        // Every bit agrees with the bus, at every time the bus changes.
+        let bus_changes = wave.changes(bus, SimTime::ZERO..ns(100)).unwrap();
+        for change in &bus_changes.changes {
+            let Value::Logic(vector) = &change.value else { panic!("{file}") };
+            for (position, &bit) in bits.iter().enumerate() {
+                assert_eq!(wave.value_at(bit, change.time), Some(Value::Logic(vec![vector[position]])), "{file}");
+            }
+        }
+        // bus8(7): U, then 0, then 1. bus8(5): U, X, 1. Each bit only
+        // changes when it changes, not whenever the bus does.
+        let times = |bit| wave.changes(bit, SimTime::ZERO..ns(100)).unwrap().changes.into_iter().map(|c| c.value).collect::<Vec<_>>();
+        assert_eq!(times(bits[0]), [logic("U"), logic("0"), logic("1")], "{file}");
+        assert_eq!(times(bits[2]), [logic("U"), logic("X"), logic("1")], "{file}");
+        assert_eq!(wave.next_change(bits[0], ns(16)), wave.next_change(bus, ns(16)), "{file}");
+
+        // A bit's path finds it again (as when a layout is restored).
+        assert_eq!(wave.find_signal("TYPES_TB.BUS8(0)"), Some(bits[7]), "{file}");
+        assert_eq!(wave.find_signal("types_tb.bus8(8)"), None, "{file}");
+        // Single bits and non-vectors have no bits.
+        assert!(wave.bits(wave.find_signal("types_tb.sl").unwrap()).is_empty(), "{file}");
+        assert!(wave.bits(bits[0]).is_empty(), "{file}");
+    }
+}

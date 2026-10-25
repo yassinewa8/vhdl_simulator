@@ -81,7 +81,7 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 ### wave (`crates/wave`)
 | File | Holds |
 |---|---|
-| `waveform.rs` | `Waveform::open` (tree + change times), `load` (lazy per signal), `value_at`, `SignalView` (indexed changes). `ScopeId`/`SignalId`/`SignalInfo`. |
+| `waveform.rs` | `Waveform::open` (tree + change times), `load` (lazy per signal), `value_at`, `SignalView` (indexed changes). `ScopeId`/`SignalId`/`SignalInfo`. | Bits of buses: `bits(bus)`, ids marked by a high bit, changes derived lazily (`BitChanges`, cached behind a Mutex).
 | `query.rs` | Viewer queries: `changes`, `summary` (per-pixel Quiet/One/Many), `next/prev_change`, `next/prev_equal`. Binary search everywhere. |
 | `background.rs` | `open_in_background`, `load_in_background` (thread + channel, progress, Stop between signals). |
 | `convert.rs` | wellen → our types; `value_matches` compares in place (fast search). |

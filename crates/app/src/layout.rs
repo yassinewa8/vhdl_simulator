@@ -144,8 +144,9 @@ impl Layout {
         let ids = ids_by_path(wave);
         let mut missing = Vec::new();
         let mut make = |layout: &SignalLayout| -> Option<DisplayedSignal> {
-            match ids.get(&layout.path.to_lowercase()) {
-                Some(&id) => Some(displayed_signal(wave, id, layout)),
+            let found = ids.get(&layout.path.to_lowercase()).copied().or_else(|| bit_by_path(wave, &ids, &layout.path));
+            match found {
+                Some(id) => Some(displayed_signal(wave, id, layout)),
                 None => {
                     missing.push(layout.path.clone());
                     None
@@ -245,6 +246,14 @@ fn ids_by_path(wave: &Waveform) -> HashMap<String, SignalId> {
         .into_iter()
         .map(|id| (wave.signal(id).path.to_lowercase(), id))
         .collect()
+}
+
+/// A bit of a bus by its path, e.g. `tb.data(3)`: bits aren't signals in
+/// the file, so they're found through their bus.
+fn bit_by_path(wave: &Waveform, ids: &HashMap<String, SignalId>, path: &str) -> Option<SignalId> {
+    let (bus_path, _) = path.rsplit_once('(')?;
+    let bus = *ids.get(&bus_path.to_lowercase())?;
+    wave.bits(bus).into_iter().find(|&bit| wave.signal(bit).path.eq_ignore_ascii_case(path))
 }
 
 const RADIX_KEYS: [(Radix, &str); 6] = [

@@ -467,7 +467,9 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
                 let indent = if in_group { GROUP_INDENT } else { 0.0 };
                 let name_colour = signal.colour.colour(visuals.dark_mode).unwrap_or(visuals.text_color());
                 let names = painter.with_clip_rect(columns.names);
-                let left = columns.names.left() + 6.0 + indent;
+                // Bits of a bus sit indented under it.
+                let bit_indent = if wave.bus_of(signal.id).is_some() { GROUP_INDENT } else { 0.0 };
+                let left = columns.names.left() + 6.0 + indent + bit_indent;
                 let (icon, _) = direction_icon(wave.direction(signal.id));
                 names.text(
                     Pos2::new(left, row_rect.center().y),
@@ -775,6 +777,7 @@ fn several_rows_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
 
 /// Radix, colour, name and removal for one signal row.
 fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
+    let bits_shown = waves.bits_shown(row);
     let Some(signal) = waves.list.signal_mut(row) else { return };
     ui.label("Name:");
     ui.text_edit_singleline(&mut signal.label);
@@ -804,6 +807,13 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     if ui.button("Go to declaration").on_hover_text("Open the source file where it's declared").clicked() {
         waves.go_to_declaration = Some(signal.path.clone());
         ui.close();
+    }
+    if let Some(shown) = bits_shown {
+        let text = if shown { "Collapse bits" } else { "Expand bits" };
+        if ui.button(text).on_hover_text("Show each bit of the bus as its own row").clicked() {
+            waves.toggle_bits(row);
+            ui.close();
+        }
     }
     if ui.button("Remove signal").clicked() {
         waves.remove(row);

@@ -176,6 +176,32 @@ impl SignalList {
         }
     }
 
+    /// Puts `signals` right after `row`: inside its group if it's in one.
+    pub fn insert_after(&mut self, row: RowRef, signals: Vec<DisplayedSignal>) {
+        match row.child {
+            Some(child) => {
+                if let Some(Item::Group(group)) = self.items.get_mut(row.item) {
+                    let at = (child + 1).min(group.signals.len());
+                    group.signals.splice(at..at, signals);
+                }
+            }
+            None => {
+                let at = (row.item + 1).min(self.items.len());
+                self.items.splice(at..at, signals.into_iter().map(Item::Signal));
+            }
+        }
+    }
+
+    /// Removes every row showing one of `ids`, wherever it is.
+    pub fn remove_signals(&mut self, ids: &[SignalId]) {
+        self.items.retain(|item| !matches!(item, Item::Signal(signal) if ids.contains(&signal.id)));
+        for item in &mut self.items {
+            if let Item::Group(group) = item {
+                group.signals.retain(|signal| !ids.contains(&signal.id));
+            }
+        }
+    }
+
     /// Adds an empty divider after `row` (at the end if `None`). Returns
     /// its row.
     pub fn add_divider_after(&mut self, row: Option<RowRef>) -> RowRef {
@@ -512,6 +538,19 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn signals_go_in_after_a_row_and_come_out_by_id() {
+        let mut list = list_of(&["a", "b"]);
+        list.insert_after(RowRef::top(0), vec![signal("x1"), signal("x22")]);
+        assert_eq!(picture(&list), ["a", "x1", "x22", "b"]);
+        list.group_rows(&[RowRef::top(3)]);
+        let in_group = RowRef { item: 3, child: Some(0) };
+        list.insert_after(in_group, vec![signal("y333")]);
+        assert_eq!(picture(&list), ["a", "x1", "x22", "[Group 1]", "  b", "  y333"]);
+        list.remove_signals(&[signal("x1").id, signal("y333").id]);
+        assert_eq!(picture(&list), ["a", "x22", "[Group 1]", "  b"]);
     }
 
     fn list_of(names: &[&str]) -> SignalList {

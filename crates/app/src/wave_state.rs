@@ -223,19 +223,7 @@ impl WaveState {
             if self.list.contains(id) {
                 continue;
             }
-            let info = wave.signal(id);
-            let (width, is_bit) = match info.kind {
-                SignalKind::Logic { width } => (width as usize, width == 1),
-                SignalKind::Text | SignalKind::Real => (0, false),
-            };
-            self.list.push_signal(DisplayedSignal {
-                id,
-                label: info.name.clone(),
-                path: info.path,
-                radix: default_radix(info.vhdl_type.as_deref(), width),
-                is_bit,
-                colour: WaveColour::Default,
-            });
+            self.list.push_signal(displayed(wave, id));
             added.push(id);
         }
         if !added.is_empty() {
@@ -306,6 +294,27 @@ impl WaveState {
         } else {
             let moved = self.list.apply_drop(row, drop);
             self.select_only(moved);
+        }
+    }
+
+    /// For a bus row: whether its bits are shown under it. `None` for
+    /// rows that aren't buses.
+    pub fn bits_shown(&self, row: RowRef) -> Option<bool> {
+        let (wave, signal) = (self.wave.as_ref()?, self.list.signal(row)?);
+        let bits = wave.bits(signal.id);
+        (!bits.is_empty()).then(|| bits.iter().any(|&bit| self.list.contains(bit)))
+    }
+
+    /// Shows a bus's bits as rows under it (leftmost first), or hides them
+    /// again.
+    pub fn toggle_bits(&mut self, row: RowRef) {
+        let (Some(wave), Some(signal)) = (&self.wave, self.list.signal(row)) else { return };
+        let bits = wave.bits(signal.id);
+        if bits.iter().any(|&bit| self.list.contains(bit)) {
+            self.list.remove_signals(&bits);
+        } else {
+            let rows = bits.iter().map(|&bit| displayed(wave, bit)).collect();
+            self.list.insert_after(row, rows);
         }
     }
 
@@ -496,6 +505,23 @@ impl WaveState {
     }
 }
 
+/// How signal `id` first appears in the list.
+fn displayed(wave: &Waveform, id: SignalId) -> DisplayedSignal {
+    let info = wave.signal(id);
+    let (width, is_bit) = match info.kind {
+        SignalKind::Logic { width } => (width as usize, width == 1),
+        SignalKind::Text | SignalKind::Real => (0, false),
+    };
+    DisplayedSignal {
+        id,
+        label: info.name.clone(),
+        path: info.path,
+        radix: default_radix(info.vhdl_type.as_deref(), width),
+        is_bit,
+        colour: WaveColour::Default,
+    }
+}
+
 /// When `path` was last changed, if it can be read.
 fn modified_time(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -574,6 +600,36 @@ mod tests {
         state.remove(RowRef::top(0));
         assert_eq!(state.list.signals().count(), 2);
         assert_eq!(state.list.signals().next().unwrap().label, "snum");
+    }
+
+    #[test]
+    fn a_bus_expands_into_bit_rows_and_back() {
+        let mut state = WaveState::default();
+        let (wake, woken) = waker();
+        state.open(&fixture("types_tb.fst"), wake.clone());
+        wait_until(&mut state, &woken, |s| s.wave.is_some());
+        let wave = state.wave.as_ref().unwrap();
+        let ids = [wave.find_signal("types_tb.bus8").unwrap(), wave.find_signal("types_tb.sl").unwrap()];
+        state.add(&ids, wake);
+        wait_until(&mut state, &woken, |s| s.loading_progress().is_none());
+        let labels = |state: &WaveState| state.list.signals().map(|s| s.label.clone()).collect::<Vec<_>>();
+
+        assert_eq!(state.bits_shown(RowRef::top(0)), Some(false));
+        assert_eq!(state.bits_shown(RowRef::top(1)), None, "one bit: nothing to expand");
+        state.toggle_bits(RowRef::top(0));
+        let shown = labels(&state);
+        assert_eq!(shown.len(), 10);
+        assert_eq!(&shown[..3], ["bus8", "bus8(7)", "bus8(6)"]);
+        assert_eq!(shown[9], "sl", "the bits go right under the bus");
+        assert!(state.list.signal(RowRef::top(1)).unwrap().is_bit);
+        assert_eq!(state.bits_shown(RowRef::top(0)), Some(true));
+
+        // A saved layout brings the bits back.
+        let layout = Layout::capture(&state);
+        state.toggle_bits(RowRef::top(0));
+        assert_eq!(labels(&state), ["bus8", "sl"]);
+        assert!(layout.restore(&mut state).is_empty(), "every bit found again");
+        assert_eq!(labels(&state).len(), 10);
     }
 
     #[test]
