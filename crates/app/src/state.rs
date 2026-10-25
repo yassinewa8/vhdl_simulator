@@ -15,9 +15,6 @@ use project::{
 
 use crate::recent::RecentProjects;
 use crate::session::{LogStyle, Session};
-use crate::sim_controls::{SimAction, SimControls, describe};
-use studio_core::SimTime;
-
 use crate::editor::Editors;
 use crate::wave_state::WaveState;
 use crate::worker::{Job, JobContext, RunningJob, WorkerMessage};
@@ -62,11 +59,6 @@ pub struct AppState {
     pub waves: WaveState,
     /// Source files open in editor tabs.
     pub editors: Editors,
-    /// The simulation toolbar (Load / Run for a while / Run all).
-    pub sim: SimControls,
-    /// The step running now: testbench top, where it stops, and the
-    /// testbench's own stop_time.
-    sim_pending: Option<(String, Option<SimTime>, Option<SimTime>)>,
     waker: Waker,
 }
 
@@ -86,8 +78,6 @@ impl AppState {
             installed: Vec::new(),
             waves: WaveState::default(),
             editors: Editors::default(),
-            sim: SimControls::default(),
-            sim_pending: None,
             waker: Arc::new(|| {}),
         };
         state.refresh_installed();
@@ -115,8 +105,6 @@ impl AppState {
     pub fn open_waveform(&mut self, path: &Path) {
         let layout_file = PathBuf::from(format!("{}.layout.toml", path.display()));
         let wake = self.wake_fn();
-        // A file from elsewhere: how far its simulation ran isn't known.
-        self.waves.simulated_to = None;
         self.waves.open_with_layout(path, Some(layout_file), None, wake);
         self.tab = MainTab::Waves;
     }
@@ -158,7 +146,6 @@ impl AppState {
     /// Opens a project from its `project.toml` (or the folder holding it).
     /// Problems are written to the log.
     pub fn open_project(&mut self, path: &Path) {
-        self.sim.reset();
         match Project::load(path) {
             Ok(project) => {
                 self.recent.add(&project.file);
@@ -398,35 +385,15 @@ impl AppState {
             .unwrap_or_default();
     }
 
-    /// A button of the simulation toolbar, for the selected testbench.
-    /// Each step builds what changed and simulates from 0 to where this
-    /// step should end (see `sim_controls`).
-    pub fn simulate(&mut self, action: SimAction) {
-        let Some(testbench) = self.selected_testbench().cloned() else { return };
-        match self.sim.stop_at(action, &testbench.top, testbench.stop_time) {
-            Ok(stop_at) => {
-                let title = describe(action, testbench.display_name(), stop_at);
-                self.sim_pending = Some((testbench.top.clone(), stop_at, testbench.stop_time));
-                let mut step = testbench;
-                step.stop_time = stop_at;
-                self.start_job(Job::Run {
-                    testbench: step,
-                    step: Some(title),
-                });
-            }
-            Err(message) => {
-                self.session.note(&message, LogStyle::Warning);
-                self.tab = MainTab::Output;
-            }
-        }
-    }
-
-    /// Selects testbench `top` and loads it (right-click → Simulate).
-    pub fn simulate_testbench(&mut self, top: &str) {
+    /// Selects testbench `top` and runs it (right-click → Run).
+    pub fn run_testbench_named(&mut self, top: &str) {
         let Some(open) = &self.open else { return };
-        if let Some(index) = open.project.config.testbenches.iter().position(|tb| tb.top.eq_ignore_ascii_case(top)) {
+        let found = open.project.config.testbenches.iter().position(|tb| tb.top.eq_ignore_ascii_case(top));
+        if let Some(index) = found {
             self.selected_testbench = index;
-            self.simulate(SimAction::Load);
+            if let Some(testbench) = self.selected_testbench().cloned() {
+                self.start_job(Job::Run { testbench });
+            }
         }
     }
 
@@ -484,16 +451,6 @@ impl AppState {
         }
         let Some(outcome) = finished else { return };
         self.job = None;
-        // How far the waves go: known exactly after a toolbar step.
-        self.waves.simulated_to = None;
-        if let Some((top, stop_at, config_stop)) = self.sim_pending.take()
-            && outcome.succeeded
-        {
-            self.sim.finished(&top, stop_at, config_stop);
-            self.waves.simulated_to = stop_at;
-            // Show the whole run, including the part just simulated.
-            self.waves.fit_when_open = true;
-        }
         self.refresh_plan();
         self.refresh_installed();
         if self.session.error_count() > 0 {
@@ -717,53 +674,21 @@ mod tests {
     }
 
     #[test]
-    fn simulation_steps_load_then_carry_on() {
-        let folder = copy_of_project("three_libs", "app_simulation_steps");
+    fn right_click_run_selects_and_runs_the_testbench() {
+        let folder = copy_of_project("three_libs", "app_right_click_run");
+        let toml = std::fs::read_to_string(folder.join("project.toml")).unwrap();
+        std::fs::write(folder.join("tb").join("other_tb.vhd"), "entity other_tb is end;\n").unwrap();
+        std::fs::write(folder.join("project.toml"), format!("{toml}\n[[testbench]]\ntop = \"other_tb\"\n")).unwrap();
         let mut state = AppState::new(RecentProjects::default());
         state.open_project(&folder);
+        state.selected_testbench = 1;
         if !nvc_available(&state) {
             return;
         }
-        let end = |state: &AppState| state.waves.wave.as_ref().map(|_| state.waves.end_time());
-        let ns = |value: u64| SimTime::from_femtoseconds(value * 1_000_000);
-
-        // Load (as right-click → Simulate does): built and set up at 0,
-        // with the signals there to choose from.
-        state.simulate_testbench("TOP_TB");
-        assert_eq!(state.job.as_ref().unwrap().description, "Load top_tb");
-        wait_for_job_and_waves(&mut state);
-        assert!(state.session.last_outcome.as_ref().unwrap().summary.contains("loaded at 0 ns"));
-        assert_eq!(state.sim.reached("top_tb"), Some(crate::sim_controls::Reached::Time(SimTime::ZERO)));
-        let wave = state.waves.wave.as_ref().expect("waveform after Load");
-        assert!(wave.find_signal("top_tb.dut.x").is_some(), "the whole design is there");
-        assert_eq!(end(&state), Some(SimTime::ZERO));
-
-        // Run 5 ns, then 5 ns more.
-        state.sim.run_length = "5 ns".to_string();
-        state.simulate(SimAction::Step);
-        wait_for_job_and_waves(&mut state);
-        assert_eq!(state.sim.reached("top_tb"), Some(crate::sim_controls::Reached::Time(ns(5))));
-        assert_eq!(end(&state), Some(ns(5)));
-        state.simulate(SimAction::Step);
-        wait_for_job_and_waves(&mut state);
-        assert_eq!(end(&state), Some(ns(10)));
-        assert!(state.session.last_outcome.as_ref().unwrap().summary.contains("simulated to 10 ns"));
-
-        // Run all: the testbench's stop_time in project.toml is 1 us.
-        state.simulate(SimAction::RunAll);
-        wait_for_job_and_waves(&mut state);
-        assert_eq!(state.sim.reached("top_tb"), Some(crate::sim_controls::Reached::End));
-    }
-
-    /// Runs the job started last to the end, then waits for its waveform.
-    fn wait_for_job_and_waves(state: &mut AppState) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-        while state.is_busy() || state.waves.is_opening() || state.waves.loading_progress().is_some() {
-            assert!(std::time::Instant::now() < deadline, "timed out");
-            state.poll();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(state.session.last_outcome.as_ref().unwrap().succeeded, "{:#?}", state.session.log);
+        state.run_testbench_named("TOP_TB");
+        assert_eq!(state.selected_testbench().unwrap().top, "top_tb");
+        assert_eq!(state.job.as_ref().unwrap().description, "Run top_tb");
+        state.stop_job();
     }
 
     #[test]
@@ -816,7 +741,7 @@ mod tests {
         state.open_project(&folder);
 
         let testbench = state.selected_testbench().unwrap().clone();
-        run_to_completion(&mut state, Job::Run { testbench, step: None });
+        run_to_completion(&mut state, Job::Run { testbench });
 
         let outcome = state.session.last_outcome.clone().unwrap();
         assert!(outcome.succeeded, "{:#?}", state.session.log);
@@ -841,7 +766,7 @@ mod tests {
         state.waves.add(&[x], || {});
         state.waves.cursors.primary = Some(studio_core::SimTime::parse("5 ns").unwrap());
         let testbench = state.selected_testbench().unwrap().clone();
-        run_to_completion(&mut state, Job::Run { testbench, step: None });
+        run_to_completion(&mut state, Job::Run { testbench });
         assert!(state.session.last_outcome.as_ref().unwrap().succeeded, "{:#?}", state.session.log);
         assert!(state.waves.wave.is_some(), "{:?}", state.waves.error);
         assert_eq!(state.waves.list.signals().map(|s| s.label.as_str()).collect::<Vec<_>>(), ["x"]);

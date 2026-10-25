@@ -10,13 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
-use studio_core::SimTime;
 use project::{HierarchyNode, PlannedFile, design_hierarchy};
 
 use crate::editor_ui::{CloseRequest, FindBar};
 use crate::recent::RecentProjects;
 use crate::session::{LogStyle, Problem};
-use crate::sim_controls::{Reached, SimAction};
 use crate::state::{AppState, MainTab, files_by_library, same_file};
 use crate::worker::Job;
 
@@ -300,8 +298,15 @@ impl StudioApp {
             {
                 self.state.start_job(Job::Build { force: false });
             }
-            ui.separator();
-            self.simulation_buttons(ui);
+            let testbench = self.state.selected_testbench().cloned();
+            if ui
+                .add_enabled(testbench.is_some() && !busy, egui::Button::new("▶ Run"))
+                .on_hover_text("Build, then elaborate and run the testbench")
+                .clicked()
+                && let Some(testbench) = testbench
+            {
+                self.state.start_job(Job::Run { testbench });
+            }
             let stopping = self.state.job.as_ref().is_some_and(|job| job.is_stopping());
             let stop_hint = match &self.state.job {
                 Some(job) => format!("Stop: {}", job.description),
@@ -319,66 +324,6 @@ impl StudioApp {
             ui.separator();
             self.status(ui);
         });
-    }
-
-    /// Load, run length, Run, Run all, Restart, and how far it got.
-    fn simulation_buttons(&mut self, ui: &mut egui::Ui) {
-        let testbench = self.state.selected_testbench().cloned();
-        let can_simulate = testbench.is_some() && !self.state.is_busy();
-        let reached = testbench.as_ref().and_then(|tb| self.state.sim.reached(&tb.top));
-
-        if ui
-            .add_enabled(can_simulate, egui::Button::new("Load"))
-            .on_hover_text("Build and set up the simulation at 0 ns without running it, so you can pick signals in the Waves tab first")
-            .clicked()
-        {
-            self.state.simulate(SimAction::Load);
-        }
-
-        let length = self.state.sim.run_length();
-        let mut length_box = egui::TextEdit::singleline(&mut self.state.sim.run_length).desired_width(64.0);
-        if length.is_none() {
-            length_box = length_box.text_color(ui.visuals().error_fg_color);
-        }
-        ui.add(length_box).on_hover_text("How long ▶ Run simulates for, e.g. 100 ns, 2 us");
-
-        let run_hint = match (reached, length) {
-            (_, None) => "Type a run length first, e.g. 100 ns".to_string(),
-            (Some(Reached::End), _) => "It already ran to the end; Restart to start again".to_string(),
-            (Some(Reached::Time(from)), Some(length)) => format!(
-                "Simulate from {from} to {}",
-                SimTime::from_femtoseconds(from.femtoseconds.saturating_add(length.femtoseconds))
-            ),
-            (None, Some(length)) => format!("Build and simulate from 0 to {length}"),
-        };
-        let can_step = can_simulate && length.is_some() && reached != Some(Reached::End);
-        if ui
-            .add_enabled(can_step, egui::Button::new("▶ Run"))
-            .on_hover_text(&run_hint)
-            .on_disabled_hover_text(&run_hint)
-            .clicked()
-        {
-            self.state.simulate(SimAction::Step);
-        }
-        if ui
-            .add_enabled(can_simulate && reached != Some(Reached::End), egui::Button::new("Run all"))
-            .on_hover_text("Simulate until the testbench ends (or its stop_time in project.toml)")
-            .clicked()
-        {
-            self.state.simulate(SimAction::RunAll);
-        }
-        if ui
-            .add_enabled(can_simulate && reached.is_some(), egui::Button::new("Restart"))
-            .on_hover_text("Back to 0 ns, keeping your signals")
-            .clicked()
-        {
-            self.state.simulate(SimAction::Restart);
-        }
-        match reached {
-            Some(Reached::Time(time)) => ui.weak(format!("at {time}")),
-            Some(Reached::End) => ui.weak("at the end"),
-            None => ui.weak("not loaded"),
-        };
     }
 
     fn testbench_picker(&mut self, ui: &mut egui::Ui) {
@@ -490,8 +435,8 @@ impl StudioApp {
             if let Some(path) = picked.double_clicked {
                 self.state.open_source(&path);
             }
-            if let Some(top) = picked.simulate {
-                self.state.simulate_testbench(&top);
+            if let Some(top) = picked.run {
+                self.state.run_testbench_named(&top);
             }
             return;
         }
@@ -501,7 +446,7 @@ impl StudioApp {
         let mut double_clicked: Option<PathBuf> = None;
         let mut remove: Option<(String, PathBuf)> = None;
         let mut add_to: Option<String> = None;
-        let mut simulate: Option<String> = None;
+        let mut run: Option<String> = None;
         let testbench_tops: Vec<String> = self
             .state
             .runnable_testbenches()
@@ -534,13 +479,13 @@ impl StudioApp {
                                 // The testbenches this file defines.
                                 for unit in &file.units {
                                     if unit.kind == project::UnitKind::Entity && testbench_tops.contains(&unit.name) {
-                                        let button = egui::Button::new(format!("Simulate {}", unit.name));
+                                        let button = egui::Button::new(format!("▶ Run {}", unit.name));
                                         if ui
                                             .add_enabled(!busy, button)
-                                            .on_hover_text("Load it: build, set up at 0 ns, then choose signals and run")
+                                            .on_hover_text("Build, then elaborate and run this testbench")
                                             .clicked()
                                         {
-                                            simulate = Some(unit.name.clone());
+                                            run = Some(unit.name.clone());
                                             ui.close();
                                         }
                                     }
@@ -577,8 +522,8 @@ impl StudioApp {
         if let Some(library) = add_to {
             self.add_files_to(&library);
         }
-        if let Some(top) = simulate {
-            self.state.simulate_testbench(&top);
+        if let Some(top) = run {
+            self.state.run_testbench_named(&top);
         }
     }
 
@@ -724,8 +669,8 @@ impl eframe::App for StudioApp {
 struct PickedFile {
     clicked: Option<PathBuf>,
     double_clicked: Option<PathBuf>,
-    /// A testbench to simulate (right-click on the top of a tree).
-    simulate: Option<String>,
+    /// A testbench to run (right-click on the top of a tree).
+    run: Option<String>,
 }
 
 /// One block of the design hierarchy and, folded under it, its instances.
@@ -766,8 +711,8 @@ fn hierarchy_node(
         }
         if node.label.is_empty() {
             row.context_menu(|ui| {
-                if ui.button(format!("Simulate {}", node.entity)).clicked() {
-                    picked.simulate = Some(node.entity.clone());
+                if ui.button(format!("▶ Run {}", node.entity)).clicked() {
+                    picked.run = Some(node.entity.clone());
                     ui.close();
                 }
             });
