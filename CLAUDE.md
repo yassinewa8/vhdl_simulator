@@ -60,3 +60,92 @@ command line and output look like is recorded in `docs/nvc-cli-notes.md`.
   and a link to its source alongside it, as a separate executable.
 - Interactive debugging via a plugin loaded into the NVC process (VHPI) is a
   licensing grey area. Don't build it without the user's explicit go-ahead.
+
+## Status and next steps (updated 2026-12-16)
+
+The full decision log is in `docs/PLAN.md` ("Decisions"); the code map,
+testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
+
+### What works today
+
+- **Projects:** `project.toml` with libraries (file patterns plus an
+  `exclude` list) and testbenches; automatic compile order from our own
+  VHDL scanner; incremental builds. In the GUI: New/Open project, add files
+  (right-click a library), remove files (right-click a file), all edited in
+  place with `toml_edit` so the user's comments survive. The testbench list
+  follows the files (`*_tb`/`tb_*` entities are added and removed with
+  them).
+- **Build and run:** Build compiles everything; ▶ Run (toolbar, or
+  right-click a testbench file / the top of the Hierarchy tree) compiles
+  only what that testbench needs, so broken unrelated files don't block
+  it. Live Output and a Problems list sit in a bottom panel.
+- **Libraries menu:** installs OSVVM, UVVM and Intel/Altera Quartus vendor
+  libraries with nvc's own `install-*.sh` scripts (run with bash).
+- **Left panel:** Files (by library) or Hierarchy (testbench on top, the
+  instances it uses below, worked out from the sources).
+- **Editor tabs:** double-click a file to edit it: VHDL highlighting,
+  find, save, CRLF kept, warnings when the file changes on disk.
+- **Waves tab:** signal tree with port arrows (➡ in, ⬅ out, ↔ inout),
+  drag signals, several signals or whole instances onto the waves; zoom,
+  pan, two cursors, markers, edge snapping, find value, radix, colour,
+  rename, groups, dividers; expand buses into bits; analog display for
+  buses and reals; go to declaration (right-click a signal); Save image
+  (PNG); layouts saved per testbench and restored after re-runs.
+- **CLI** (`cli`): `build` (with `--run TESTBENCH`), `run`, `install`.
+
+### Decisions that shape future work
+
+- nvc 1.23.0 is the minimum and the version the fixtures come from.
+- Step-wise simulation (run 100 ns, continue, pause) was built and then
+  removed (commit bbe0a50, reverted in 2a906ef). nvc 1.23's interactive
+  shell (`nvc -i`) can step time but can't record waveforms, so "continue"
+  meant re-simulating from 0, and the user only wants a genuine
+  ModelSim-style continue/pause. Revisit if nvc's shell gains waveform
+  output; the VHPI route needs the user's approval (see Notes).
+- Bundling nvc into one installer is possible (ship it as a separate
+  program with its licence and exact source; ~74 MB folder) and is the
+  Phase 7 plan. The user deferred it; don't start without asking.
+- Highlighting and go-to-declaration read the source text (our scanner),
+  not a full VHDL parser.
+
+### Next steps (the user picks; suggested order)
+
+1. Click an error in Problems to open the file at that line (the editor
+   can already open at a line: `Editors::open_at`).
+2. Click a report/assert message to move the wave cursor to its time.
+3. Run all testbenches with a pass/fail table; `cli test` with JUnit XML.
+4. Testbench settings (generics, stop time) editable in the GUI; removing
+   a testbench's file currently loses those settings.
+5. Open in external editor; rebuild when files change; filter Problems.
+6. Phase 6 (command layer, console, Tcl `.do` compatibility), then Phase 7
+   (installer, bundled nvc, first-run wizard).
+- Still pending from Phase 4: the user's comparison against Questa.
+
+### Setting up on a new machine
+
+- Rust: install rustup; `rust-toolchain.toml` pins the version (1.99.0
+  with clippy and rustfmt) and is picked up automatically.
+- nvc 1.23.0: Windows installer from https://github.com/nickg/nvc/releases
+  (the app finds it on PATH or in `C:\Program Files\NVC`). Tests that need
+  nvc are skipped without it unless `NVC_REQUIRED=1` is set (CI sets it).
+- Git for Windows: needed for the library installs (bash and git).
+- OSVVM install only: Tcllib 2.0 unpacked so that
+  `~/.cache/nvc-studio/tcllib/modules` exists (downloaded by hand; not in
+  the repo).
+- Quartus libraries: a Quartus install, e.g. `C:\altera_lite\25.1std`
+  (path without spaces).
+- Run the app: `cargo run -p app` (or `cargo run -p app -- path\to\project`).
+
+### Working with the user
+
+- Big requests become numbered steps: announce each step, build, test,
+  clippy, try it in the running app, commit, then report. Push only when
+  asked. Explain limitations before building, not after.
+- Check GUI changes by driving the real app with `scripts/gui-test/`
+  (screenshots, mouse, UI Automation). Warn before moving the mouse. Use
+  copies of fixtures and test projects: the app writes
+  `<waveform>.layout.toml` next to any waveform it opens. Don't take
+  full-desktop screenshots (they show the user's own files).
+- Never edit files with PowerShell `Get-Content`/`Set-Content` (they
+  garble UTF-8); for multi-line edits write a Python script in the
+  scratchpad.

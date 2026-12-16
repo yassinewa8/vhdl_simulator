@@ -13,7 +13,7 @@ progress and decisions. Update it at the end of each phase.
 | 2 | Project and libraries: `project.toml`, automatic compile order, incremental builds, OSVVM/UVVM install, first GUI screen | Done |
 | 3 | Waveform engine: lazy FST/VCD loading, fast range queries, nine-value std_logic, radix formatting, benchmarks | Done |
 | 4 | Waveform viewer UI: zoom/pan, std_logic colours, cursors, navigation, display options, saved layouts and auto-reload | Built; real-use checks pending (Questa comparison, a real debug session) |
-| 5 | Source, diagnostics and hierarchy: source viewer, external editor, diagnostics panel, instance browser | In progress: step 1 (editor tabs) done |
+| 5 | Source, diagnostics and hierarchy: source viewer, external editor, diagnostics panel, instance browser | In progress: editor tabs, source hierarchy, go to declaration done; error-to-line, assert-to-time, external editor, file watching, filters to do |
 | 6 | Scripting and settings: command layer, console, Tcl `.do` compatibility, headless `cli build`/`cli test`, themes | Not started |
 | 7 | Packaging and performance: installers, first-run wizard, profiling, robustness | Not started |
 | Later | Interactive debugging (VHPI plugin, needs licensing advice) and code coverage view | Not started |
