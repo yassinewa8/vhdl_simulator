@@ -104,6 +104,13 @@ mod tests {
             panic!("expected an install command");
         };
         assert_eq!(args.package, None);
+        assert!(!args.get_tcllib, "nothing is downloaded unless asked");
+
+        let cli = Cli::try_parse_from(["cli", "install", "osvvm", "--get-tcllib"]).unwrap();
+        let Command::Install(args) = cli.command else {
+            panic!("expected an install command");
+        };
+        assert!(args.get_tcllib);
     }
 
     #[test]

@@ -137,9 +137,8 @@ sidebar's Files, Libraries and Design views.
   (the app finds it on PATH or in `C:\Program Files\NVC`). Tests that need
   nvc are skipped without it unless `NVC_REQUIRED=1` is set (CI sets it).
 - Git for Windows: needed for the library installs (bash and git).
-- OSVVM install only: Tcllib 2.0 unpacked so that
-  `~/.cache/nvc-studio/tcllib/modules` exists (downloaded by hand; not in
-  the repo).
+- OSVVM install only: Tcllib. The app offers to download it (or
+  `cli install osvvm --get-tcllib`) into `~/.cache/nvc-studio/tcllib`.
 - Quartus libraries: a Quartus install, e.g. `C:\altera_lite\25.1std`
   (path without spaces).
 - Run the app: `cargo run -p app` (or `cargo run -p app -- path\to\project`).

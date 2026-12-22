@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 use nvc::{
-    CancelToken, InstallOptions, NvcInstall, default_library_dir, default_tcllib_dir, find_bash, find_quartus,
-    install_package, installable_packages, installed_libraries, locate_nvc, quartus_root_from,
+    CancelToken, InstallOptions, NvcInstall, default_library_dir, default_tcllib_dir, download_tcllib, find_bash,
+    find_quartus, install_package, installable_packages, installed_libraries, locate_nvc, quartus_root_from,
 };
 
 #[derive(Debug, Args)]
@@ -20,6 +20,11 @@ pub struct InstallArgs {
     /// Default: ~/.cache/nvc-studio/tcllib/modules if it exists.
     #[arg(long)]
     pub tcllib: Option<PathBuf>,
+
+    /// Download Tcllib first (about 19 MB, from core.tcl-lang.org). Only
+    /// needed if the OSVVM install says it's missing.
+    #[arg(long, conflicts_with = "tcllib")]
+    pub get_tcllib: bool,
 
     /// Quartus installation folder for `install quartus` (the `quartus`
     /// folder or the one above it). Default: QUARTUS_ROOTDIR, else the
@@ -46,6 +51,12 @@ pub fn run(args: InstallArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         Some(package) => {
+            if args.get_tcllib
+                && let Err(message) = get_tcllib()
+            {
+                eprintln!("error: {message}");
+                return ExitCode::FAILURE;
+            }
             let options = InstallOptions {
                 tcllib_dir: args.tcllib.or_else(default_tcllib_dir),
                 quartus_root: quartus_root(package, args.quartus),
@@ -63,6 +74,17 @@ fn quartus_root(package: &str, given: Option<PathBuf>) -> Option<PathBuf> {
         None if package == "quartus" => find_quartus(),
         None => None,
     }
+}
+
+fn get_tcllib() -> Result<(), String> {
+    if let Some(dir) = default_tcllib_dir() {
+        println!("Tcllib is already in {}", dir.display());
+        return Ok(());
+    }
+    let bash = find_bash().ok_or_else(|| nvc::InstallError::NoBash.to_string())?;
+    download_tcllib(&bash, &CancelToken::new(), &mut |line| println!("{line}"))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn install_one(install: &NvcInstall, package: &str, options: &InstallOptions) -> ExitCode {
@@ -98,6 +120,9 @@ fn install_one(install: &NvcInstall, package: &str, options: &InstallOptions) ->
         }
         Err(error) => {
             eprintln!("error: {error}");
+            if matches!(error, nvc::InstallError::NoTcllib) {
+                eprintln!("Run again with --get-tcllib to download it and carry on.");
+            }
             ExitCode::FAILURE
         }
     }

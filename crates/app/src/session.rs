@@ -117,6 +117,8 @@ impl Session {
         match message {
             WorkerMessage::Event(event) => self.handle_event(event),
             WorkerMessage::Line(text) => self.push(&text, LogStyle::Plain),
+            // The window asks the user (`AppState::tcllib_offer`).
+            WorkerMessage::TcllibMissing { .. } => {}
             WorkerMessage::Finished(outcome) => {
                 let style = if outcome.succeeded {
                     LogStyle::Success

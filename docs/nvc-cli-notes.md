@@ -77,7 +77,8 @@ Checked 2026-10-10 with OSVVM 2025.06a on Windows 11.
 - Needs bash and git; OSVVM also needs `tclsh` with Tcllib's `fileutil`.
   Git for Windows has all but Tcllib, but only through its launcher
   `Git\bin\bash.exe` (sets `MSYSTEM=UCRT64` and PATH); `Git\usr\bin\bash.exe`
-  sees no git or tclsh. Tcllib can be supplied with `TCLLIBPATH`.
+  sees no git or tclsh. Tcllib can be supplied with `TCLLIBPATH`;
+  without it the script only suggests `apt-get`, so we check first.
 - **UVVM fails with Git for Windows' default `core.autocrlf=true`**: files
   are cloned with CRLF line endings, and `install-uvvm.sh` reads
   `compile_order.txt` without stripping `\r`, so nvc gets file names

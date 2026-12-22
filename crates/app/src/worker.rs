@@ -13,7 +13,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nvc::{CancelToken, InstallError, InstallOptions, NvcInstall, default_tcllib_dir, find_bash, install_package};
+use nvc::{
+    CancelToken, InstallError, InstallOptions, NvcInstall, TcllibError, default_tcllib_dir, download_tcllib, find_bash,
+    install_package,
+};
 use project::{BuildEvent, BuildPlan, Project, TestbenchConfig, plan_build, run_build, run_testbench};
 
 /// Something the worker can do.
@@ -24,10 +27,12 @@ pub enum Job {
     /// Build, then elaborate and run a testbench.
     Run { testbench: TestbenchConfig },
     /// Install a library package such as `osvvm`. `quartus_root` is the
-    /// Quartus folder, for the `quartus` package only.
+    /// Quartus folder, for the `quartus` package only. `download_tcllib`:
+    /// the user agreed to download Tcllib first (see `TcllibMissing`).
     Install {
         package: String,
         quartus_root: Option<PathBuf>,
+        download_tcllib: bool,
     },
 }
 
@@ -50,6 +55,9 @@ pub enum WorkerMessage {
     Event(BuildEvent),
     /// A plain line of text for the log (e.g. install script output).
     Line(String),
+    /// This package's install needs Tcllib, which isn't there: ask the user
+    /// whether to download it.
+    TcllibMissing { package: String },
     /// The job is over. Always the last message of a job.
     Finished(JobOutcome),
 }
@@ -88,7 +96,14 @@ pub struct JobContext {
 /// message sent is always [`WorkerMessage::Finished`].
 pub fn run_job(job: &Job, context: &JobContext, cancel: &CancelToken, send: &mut dyn FnMut(WorkerMessage)) {
     let outcome = match job {
-        Job::Install { package, quartus_root } => install(package, quartus_root, &context.nvc, cancel, send),
+        Job::Install {
+            package,
+            quartus_root,
+            download_tcllib,
+        } => match download_tcllib.then(|| get_tcllib(package, cancel, send)) {
+            Some(Err(outcome)) => outcome,
+            _ => install(package, quartus_root, &context.nvc, cancel, send),
+        },
         Job::Build { force } => match &context.project {
             Some(project) => build(project, &context.nvc, *force, None, cancel, send).0,
             None => JobOutcome::failed("No project is open"),
@@ -182,6 +197,24 @@ fn build_and_run(
     }
 }
 
+/// Downloads Tcllib before an install. `Err` is how the job ends if that
+/// doesn't work.
+fn get_tcllib(package: &str, cancel: &CancelToken, send: &mut dyn FnMut(WorkerMessage)) -> Result<(), JobOutcome> {
+    let Some(bash) = find_bash() else {
+        return Err(JobOutcome::failed(InstallError::NoBash.to_string()));
+    };
+    match download_tcllib(&bash, cancel, &mut |line| send(WorkerMessage::Line(line.to_string()))) {
+        Ok(dir) => {
+            send(WorkerMessage::Line(format!("Tcllib is in {}", dir.display())));
+            Ok(())
+        }
+        Err(error) => Err(JobOutcome {
+            cancelled: matches!(error, TcllibError::Cancelled),
+            ..JobOutcome::failed(format!("{package} not installed: {error}"))
+        }),
+    }
+}
+
 fn install(
     package: &str,
     quartus_root: &Option<PathBuf>,
@@ -216,6 +249,13 @@ fn install(
             },
             wave_file: None,
         },
+        // Short, because the window explains it when it asks the user.
+        Err(InstallError::NoTcllib) => {
+            send(WorkerMessage::TcllibMissing {
+                package: package.to_string(),
+            });
+            JobOutcome::failed(format!("{package} not installed: Tcllib is missing"))
+        }
         Err(error) => JobOutcome::failed(error.to_string()),
     }
 }
@@ -305,6 +345,7 @@ mod tests {
         let install = Job::Install {
             package: "osvvm".to_string(),
             quartus_root: None,
+            download_tcllib: false,
         };
         assert_eq!(install.description(), "Install osvvm");
     }

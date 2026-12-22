@@ -208,7 +208,9 @@ impl StudioApp {
             } else {
                 ui.visuals().error_fg_color
             };
-            ui.label(RichText::new(&outcome.summary).color(colour).strong());
+            // Cut off if it's too long, so it never covers the theme button.
+            let summary = RichText::new(&outcome.summary).color(colour).strong();
+            ui.add(egui::Label::new(summary).truncate()).on_hover_text(&outcome.summary);
         }
     }
 
@@ -302,7 +304,7 @@ impl eframe::App for StudioApp {
         // egui may draw a frame twice to settle its layout, and both
         // passes see the same keys; act on them only once.
         let frame_number = ctx.cumulative_frame_nr();
-        if self.keys_handled_in_frame != Some(frame_number) && self.close_request.is_none() {
+        if self.keys_handled_in_frame != Some(frame_number) && self.close_request.is_none() && self.state.tcllib_offer.is_none() {
             self.keys_handled_in_frame = Some(frame_number);
             crate::shortcuts::handle(&ctx, &mut self.state);
         }
@@ -338,6 +340,7 @@ impl eframe::App for StudioApp {
             MainTab::Waves => crate::wave_ui::waves_tab(ui, &mut self.state),
             MainTab::Source => crate::editor_ui::editor_view(ui, &mut self.state, &mut self.find),
         });
+        crate::tcllib_dialog::show(&ctx, &mut self.state);
         crate::editor_ui::unsaved_changes_dialog(&ctx, &mut self.state, &mut self.close_request, &mut self.allow_close);
     }
 

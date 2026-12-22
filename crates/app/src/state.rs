@@ -66,6 +66,9 @@ pub struct AppState {
     pub messages_open: bool,
     /// Library folders in `~/.nvc/lib`, for the Libraries menu.
     pub installed: Vec<String>,
+    /// The package whose install stopped because Tcllib is missing, while
+    /// the user is being asked whether to download it.
+    pub tcllib_offer: Option<String>,
     /// The Waves tab.
     pub waves: WaveState,
     /// Source files open in editor tabs.
@@ -89,6 +92,7 @@ impl AppState {
             messages: MessageTab::Output,
             messages_open: true,
             installed: Vec::new(),
+            tcllib_offer: None,
             waves: WaveState::default(),
             editors: Editors::default(),
             waker: Arc::new(|| {}),
@@ -498,6 +502,19 @@ impl AppState {
         self.job = Some(RunningJob::start(job, context, self.wake_fn()));
     }
 
+    /// The user's answer to `tcllib_offer`: download Tcllib and carry on
+    /// with the install, or leave it.
+    pub fn answer_tcllib_offer(&mut self, download: bool) {
+        let Some(package) = self.tcllib_offer.take() else { return };
+        if download {
+            self.start_job(Job::Install {
+                package,
+                quartus_root: None,
+                download_tcllib: true,
+            });
+        }
+    }
+
     pub fn stop_job(&self) {
         if let Some(job) = &self.job {
             job.stop();
@@ -509,8 +526,10 @@ impl AppState {
         let Some(job) = &self.job else { return };
         let mut finished = None;
         for message in job.take_messages() {
-            if let WorkerMessage::Finished(outcome) = &message {
-                finished = Some(outcome.clone());
+            match &message {
+                WorkerMessage::Finished(outcome) => finished = Some(outcome.clone()),
+                WorkerMessage::TcllibMissing { package } => self.tcllib_offer = Some(package.clone()),
+                _ => {}
             }
             self.session.handle(message);
         }

@@ -11,7 +11,7 @@
 //!
 //! The scripts need bash and git, and the OSVVM one also needs `tclsh`
 //! with the Tcllib `fileutil` package. On Windows these come from Git for
-//! Windows (or MSYS2). Libraries are compiled into `~/.nvc/lib`, which nvc
+//! Windows (or MSYS2), except Tcllib (see the `tcllib` module). Libraries are compiled into `~/.nvc/lib`, which nvc
 //! searches by default, so projects can use them without any `-L` option.
 //!
 //! Vendor libraries (e.g. `quartus`) download nothing: the script compiles
@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use crate::locate::{NvcInstall, candidates_on_path};
 use crate::runner::{CancelToken, ProcessResult, run_process_with_env};
+use crate::tcllib::{TCLLIB_DOWNLOAD_MB, TCLLIB_SITE, TCLLIB_VERSION, tcllib_is_missing};
 
 /// A bash we can run the install scripts with, plus any environment
 /// variables it needs to find git and tclsh.
@@ -133,18 +134,6 @@ pub fn installed_libraries(dir: &Path) -> Vec<String> {
     libraries
 }
 
-/// Where we keep a copy of Tcllib for the OSVVM install, if it's there:
-/// `~/.cache/nvc-studio/tcllib/modules`. (How users get it is decided in
-/// Phase 7; for now it's downloaded by hand.)
-pub fn default_tcllib_dir() -> Option<PathBuf> {
-    let dir = std::env::home_dir()?
-        .join(".cache")
-        .join("nvc-studio")
-        .join("tcllib")
-        .join("modules");
-    dir.is_dir().then_some(dir)
-}
-
 /// Where a Quartus install keeps its VHDL simulation sources, relative to
 /// its `quartus` folder: older versions use the first, Quartus 22.1 and
 /// later (which ship Questa instead of ModelSim) the second.
@@ -232,6 +221,9 @@ pub struct InstallOptions {
 pub enum InstallError {
     UnknownPackage { package: String, available: Vec<String> },
     NoBash,
+    /// The `osvvm` install needs Tcllib, and Tcl can't find it.
+    /// [`crate::download_tcllib`] gets it.
+    NoTcllib,
     /// The `quartus` install was asked for without a usable Quartus folder.
     NoQuartus { given: Option<PathBuf> },
     /// nvc's Quartus script splits the Quartus path at spaces.
@@ -251,6 +243,11 @@ impl fmt::Display for InstallError {
                 f,
                 "installing libraries needs bash and git. On Windows, install Git for \
                  Windows from https://git-scm.com (it includes both)."
+            ),
+            InstallError::NoTcllib => write!(
+                f,
+                "the OSVVM install needs Tcllib {TCLLIB_VERSION}, a free set of Tcl scripts, which isn't on this \
+                 computer. It can be downloaded from {TCLLIB_SITE} (about {TCLLIB_DOWNLOAD_MB} MB)."
             ),
             InstallError::NoQuartus { given: None } => write!(
                 f,
@@ -308,6 +305,11 @@ pub fn install_package(
     // The scripts change into their own folders, so where we start doesn't
     // matter; the temp folder is always writable.
     let working_dir = std::env::temp_dir();
+
+    // The script's own message suggests apt-get, whatever the system.
+    if package == "osvvm" && tcllib_is_missing(bash, &env, cancel).map_err(InstallError::CannotStart)? {
+        return Err(InstallError::NoTcllib);
+    }
 
     run_process_with_env(&bash.program, &args, &env, &working_dir, cancel, &mut |_, line| on_line(line))
         .map_err(InstallError::CannotStart)
@@ -492,6 +494,42 @@ mod tests {
 
         let without = install_environment(&install, &bash, &InstallOptions::default());
         assert!(without.iter().all(|(key, _)| key != "TCLLIBPATH" && key != "QUARTUS_ROOTDIR"));
+    }
+
+    #[test]
+    fn osvvm_install_stops_early_without_tcllib() {
+        let Some(mut bash) = find_bash() else {
+            eprintln!("skipping: no bash");
+            return;
+        };
+        let dir = scratch("osvvm_install_stops_early_without_tcllib");
+        let libexec = dir.join("libexec").join("nvc");
+        std::fs::create_dir_all(&libexec).unwrap();
+        std::fs::write(libexec.join("install-osvvm.sh"), "echo script ran\n").unwrap();
+        let install = fake_install(&dir);
+        // bash reads the file named by BASH_ENV first. Ours replaces tclsh
+        // with one that answers the check, whatever this machine has.
+        let fake_tclsh = dir.join("fake_tclsh.sh");
+        bash.env.push(("BASH_ENV".to_string(), OsString::from(forward_slashes(&fake_tclsh))));
+        let install_when_tclsh_returns = |exit_code: i32| {
+            std::fs::write(&fake_tclsh, format!("tclsh() {{ cat >/dev/null; return {exit_code}; }}\n")).unwrap();
+            let mut lines = Vec::new();
+            let options = InstallOptions::default();
+            let result = install_package(&install, &bash, "osvvm", &options, &CancelToken::new(), &mut |line| {
+                lines.push(line.to_string())
+            });
+            (result, lines)
+        };
+
+        let (result, lines) = install_when_tclsh_returns(42);
+        let error = result.unwrap_err();
+        assert!(matches!(error, InstallError::NoTcllib), "{error}");
+        assert!(!error.to_string().contains("apt-get"));
+        assert!(lines.is_empty(), "the script must not have run: {lines:?}");
+
+        let (result, lines) = install_when_tclsh_returns(0);
+        assert!(result.unwrap().succeeded());
+        assert_eq!(lines, ["script ran"]);
     }
 
     /// Makes `<base>/<version>/quartus/<sources>`, like a Quartus install.

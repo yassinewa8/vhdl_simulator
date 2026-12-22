@@ -297,6 +297,7 @@ impl StudioApp {
                     self.state.start_job(Job::Install {
                         package: package.to_string(),
                         quartus_root: None,
+                        download_tcllib: false,
                     });
                 }
             }
@@ -340,6 +341,7 @@ impl StudioApp {
             Some(quartus_root) => self.state.start_job(Job::Install {
                 package: "quartus".to_string(),
                 quartus_root: Some(quartus_root),
+                download_tcllib: false,
             }),
             // No Quartus found and the folder picker was closed: say so,
             // rather than leaving the click looking like it did nothing.

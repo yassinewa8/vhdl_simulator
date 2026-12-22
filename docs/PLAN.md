@@ -240,3 +240,8 @@ Append new decisions at the bottom: date, what was decided, and why.
 - **2026-12-22: The app uses the system's own fonts on Windows** (Segoe UI
   and Consolas, read from the Windows folder, not shipped), with egui's
   built-in fonts behind them for missing symbols and on other systems.
+- **2026-12-22: The app offers to download Tcllib** when an OSVVM install
+  finds it missing (replaces "downloaded by hand" above; CLI:
+  `cli install osvvm --get-tcllib`). It always asks first. Fetched with the
+  system's `curl` from core.tcl-lang.org, so no new crates; the version is
+  fixed at 2.0 and the file must match the checksum published with it.

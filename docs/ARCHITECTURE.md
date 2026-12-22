@@ -69,6 +69,7 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 | `steps.rs` | `Nvc::{analyse, elaborate, run}` → `StepReport`. |
 | `format.rs` | Parsed output → text (CLI and GUI log). |
 | `install.rs` | OSVVM/UVVM/Quartus install by running nvc's own `libexec/nvc/install-*.sh` with bash (see gotchas); `InstallOptions` (Tcllib, Quartus folder), `find_quartus`. |
+| `tcllib.rs` | Tcllib for the OSVVM install: check whether Tcl has it, download our own copy (system `curl`, fixed version and checksum). |
 
 ### project (`crates/project`)
 | File | Holds |
@@ -211,7 +212,8 @@ cargo clippy --workspace --all-targets -- -D warnings
   `C:\Program Files`): we run `libexec/nvc/install-PKG.sh` with bash
   ourselves (Git for Windows' `bin\bash.exe` launcher, or MSYS2), set
   `NVC`, `TCLLIBPATH` (Tcllib for OSVVM, kept in
-  `~/.cache/nvc-studio/tcllib`), and `core.autocrlf=false` via
+  `~/.cache/nvc-studio/tcllib`; `install_package` returns `NoTcllib` if
+  Tcl can't find it, and the app offers the download), and `core.autocrlf=false` via
   `GIT_CONFIG_*` (UVVM's scripts break on CRLF file names), and
   `QUARTUS_ROOTDIR` for Quartus (whose script splits paths at spaces, so
   those are refused up front).

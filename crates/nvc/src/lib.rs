@@ -31,6 +31,7 @@
 //! - `steps`: all of the above together, one method per step
 //! - `format`: parsed output as text, for printing or a log window
 //! - `install`: installing OSVVM/UVVM etc. with nvc's install scripts
+//! - `tcllib`: the Tcl scripts the OSVVM install needs, and downloading them
 
 mod diagnostics;
 mod format;
@@ -41,12 +42,13 @@ mod output;
 mod runner;
 mod sim_messages;
 mod steps;
+mod tcllib;
 
 pub use diagnostics::{DiagnosticParser, parse_full_output};
 pub use format::format_item;
 pub use install::{
-    Bash, InstallError, InstallOptions, default_library_dir, default_tcllib_dir, find_bash, find_quartus,
-    install_package, installable_packages, installed_libraries, is_quartus_root, libexec_dir, quartus_root_from,
+    Bash, InstallError, InstallOptions, default_library_dir, find_bash, find_quartus, install_package,
+    installable_packages, installed_libraries, is_quartus_root, libexec_dir, quartus_root_from,
 };
 pub use locate::{LocateError, MINIMUM_VERSION, NvcInstall, Version, check_version, locate_nvc};
 pub use options::{Library, NvcOptions, RunOptions, VhdlStandard};
@@ -54,3 +56,6 @@ pub use output::OutputItem;
 pub use runner::{CancelToken, ProcessResult, Stream, run_process, run_process_with_env};
 pub use sim_messages::{parse_compact_line, parse_compact_output};
 pub use steps::{Nvc, Step, StepReport};
+pub use tcllib::{
+    TCLLIB_DOWNLOAD_MB, TCLLIB_SITE, TCLLIB_VERSION, TcllibError, default_tcllib_dir, download_tcllib,
+};

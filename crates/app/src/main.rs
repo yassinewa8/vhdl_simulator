@@ -7,6 +7,7 @@
 //! - `recent`: the recent projects list
 //! - `shortcuts`: the keyboard shortcuts; `history`: undo in the wave view
 //! - `ui`: the window's frame; `menus`, `sidebar` and `messages` draw its parts
+//! - `tcllib_dialog`: offers to download Tcllib when an OSVVM install needs it
 //! - `theme`, `icons`: colours, fonts, and the icon buttons and tabs
 
 mod analog;
@@ -25,6 +26,7 @@ mod session;
 mod shortcuts;
 mod sidebar;
 mod state;
+mod tcllib_dialog;
 #[cfg(test)]
 mod test_support;
 mod theme;
