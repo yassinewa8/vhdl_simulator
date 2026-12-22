@@ -233,9 +233,9 @@ Append new decisions at the bottom: date, what was decided, and why.
   frame: theme, icons, one toolbar, switching sidebar (done); (2) waves (done):
   icon toolbar, resizable columns, undo/redo, editing several signals at
   once, shortcuts that don't fire while typing, plain wheel scrolls the
-  signals (Ctrl zooms, Shift moves in time); (3) workflow: click an error
-  to open its line, click a message to go to its time, testbench settings,
-  Run all with results. Groups, dividers, markers, analog, bus bits and
+  signals (Ctrl zooms, Shift moves in time); (3) workflow (done): click an
+  error to open its line, click a message to go to its time, testbench
+  settings, Run all with results. Groups, dividers, markers, analog, bus bits and
   dragging all stay.
 - **2026-12-22: The app uses the system's own fonts on Windows** (Segoe UI
   and Consolas, read from the Windows folder, not shipped), with egui's
@@ -245,3 +245,16 @@ Append new decisions at the bottom: date, what was decided, and why.
   `cli install osvvm --get-tcllib`). It always asks first. Fetched with the
   system's `curl` from core.tcl-lang.org, so no new crates; the version is
   fixed at 2.0 and the file must match the checksum published with it.
+- **2026-12-22: Run all builds the project once, then runs the testbenches
+  one at a time** (nvc runs started together can clash over waveform
+  files). A file that doesn't compile only holds up the testbenches that
+  need it ("Not built"). There is no time limit: an endless testbench needs
+  a stop time, or Stop.
+- **2026-12-22: A click on a simulation message goes to its time** in the
+  waves of the testbench that printed it; in Problems the time is a link of
+  its own and the rest of the row opens the source line. A failed run now
+  shows its waves too.
+- **2026-12-22: Removing a testbench's file keeps its settings**: an entry
+  with settings of its own stays in project.toml and is offered again when
+  the file is back. The VHDL standard is a project setting, so it isn't in
+  the testbench settings (the mockup had it there).

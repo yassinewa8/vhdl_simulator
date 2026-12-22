@@ -268,3 +268,44 @@ fn project_using_installed_osvvm_builds_and_passes() {
         "{text:#?}"
     );
 }
+
+/// Three testbenches that pass, fail and don't compile.
+#[test]
+fn run_tests_gives_every_testbench_a_result() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let project = copy_of_three_libs("run_tests_gives_every_testbench_a_result");
+    let tb = |name: &str, body: &str| {
+        let text = format!("entity {name} is end;\narchitecture sim of {name} is\nbegin\n{body}\nend;\n");
+        std::fs::write(project.root.join("tb").join(format!("{name}.vhd")), text).unwrap();
+    };
+    tb("bad_tb", "process begin wait for 7 ns; report \"off by one\" severity error; wait; end process;");
+    tb("typo_tb", "nonsense <= 1;");
+    let mut testbenches = project.config.testbenches.clone();
+    testbenches.extend(["bad_tb", "typo_tb", "missing_tb"].map(project::TestbenchConfig::new));
+
+    let _turn = ONE_SIMULATION_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut started = Vec::new();
+    let mut finished = Vec::new();
+    let results = project::run_tests(&project, &testbenches, &install, &CancelToken::new(), &mut |event| match event {
+        project::TestEvent::Started(name) => started.push(name),
+        project::TestEvent::Finished(result) => finished.push(result),
+        _ => {}
+    })
+    .unwrap();
+
+    use project::TestStatus::{Failed, NotBuilt, Passed};
+    let statuses: Vec<_> = results.iter().map(|r| (r.name.as_str(), r.status)).collect();
+    let expected = [("top_tb", Passed), ("bad_tb", Failed), ("typo_tb", NotBuilt), ("missing_tb", Failed)];
+    assert_eq!(statuses, expected, "{results:#?}");
+    assert_eq!(results[1].details, "At 7 ns: off by one");
+    assert!(results[1].wave_file.is_some(), "a failed run's waves are the ones worth looking at");
+    assert!(results[3].details.contains("no entity called 'missing_tb'"), "{}", results[3].details);
+    assert_eq!(started, ["top_tb", "bad_tb", "typo_tb", "missing_tb"]);
+    assert_eq!(finished, results);
+
+    // Stopped before it began: nothing ran.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let results = project::run_tests(&project, &testbenches, &install, &cancel, &mut |_| {}).unwrap();
+    assert!(results.is_empty(), "{results:?}");
+}

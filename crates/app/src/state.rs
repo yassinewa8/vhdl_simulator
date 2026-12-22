@@ -9,12 +9,14 @@ use std::sync::Arc;
 
 use nvc::{NvcInstall, default_library_dir, installed_libraries, locate_nvc};
 use project::{
-    BuildPlan, PlannedFile, Project, ProjectError, TestbenchConfig, UnitKind, create_project, looks_like_testbench,
-    plan_build, scan,
+    BuildPlan, PlannedFile, Project, ProjectError, TestbenchConfig, UnitKind, create_project, entity_generics,
+    looks_like_testbench, plan_build, scan, update_testbench,
 };
+use studio_core::{Location, SimTime};
 
 use crate::recent::RecentProjects;
-use crate::session::{LogStyle, Session};
+use crate::session::{Link, LogStyle, Session};
+use crate::settings_form::SettingsForm;
 use crate::editor::Editors;
 use crate::wave_state::WaveState;
 use crate::worker::{Job, JobContext, RunningJob, WorkerMessage};
@@ -45,6 +47,8 @@ pub enum MessageTab {
     Output,
     /// Warnings and errors, one per line.
     Problems,
+    /// How each testbench did.
+    Tests,
 }
 
 /// Everything the window shows, and what it's doing.
@@ -69,6 +73,10 @@ pub struct AppState {
     /// The package whose install stopped because Tcllib is missing, while
     /// the user is being asked whether to download it.
     pub tcllib_offer: Option<String>,
+    /// The job running now is "Run all".
+    running_all: bool,
+    /// Where to put the cursor once this waveform has opened.
+    pending_time: Option<(PathBuf, SimTime)>,
     /// The Waves tab.
     pub waves: WaveState,
     /// Source files open in editor tabs.
@@ -93,6 +101,8 @@ impl AppState {
             messages_open: true,
             installed: Vec::new(),
             tcllib_offer: None,
+            running_all: false,
+            pending_time: None,
             waves: WaveState::default(),
             editors: Editors::default(),
             waker: Arc::new(|| {}),
@@ -167,6 +177,7 @@ impl AppState {
     pub fn poll(&mut self) {
         self.poll_job();
         self.waves.poll();
+        self.apply_pending_time();
         let now = std::time::Instant::now();
         self.waves.autosave(now);
         self.editors.check_disk(now);
@@ -193,6 +204,7 @@ impl AppState {
                 self.selected_file = None;
                 self.selected_problem = None;
                 self.session.problems.clear();
+                self.session.test_results.clear();
                 self.refresh_plan();
                 self.session.note(&message, LogStyle::Plain);
             }
@@ -233,6 +245,7 @@ impl AppState {
         self.selected_file = None;
         self.selected_problem = None;
         self.session.problems.clear();
+        self.session.test_results.clear();
     }
 
     /// Works out the build plan again, e.g. after a build or an edit.
@@ -341,7 +354,9 @@ impl AppState {
     pub fn remove_file(&mut self, library: &str, path: &Path) {
         let Some(open) = &self.open else { return };
         let project_file = open.project.file.clone();
-        // Testbenches defined in this file go from the testbench list too.
+        // Testbenches defined in this file go from the testbench list too,
+        // unless they have settings, which would be lost: those stay in
+        // project.toml, not offered until the file is back.
         let testbenches: Vec<String> = self
             .planned_file(path)
             .map(|file| {
@@ -349,6 +364,10 @@ impl AppState {
                     .iter()
                     .filter(|unit| unit.kind == UnitKind::Entity)
                     .filter(|unit| open.project.config.testbenches.iter().any(|tb| tb.top.eq_ignore_ascii_case(&unit.name)))
+                    .filter(|unit| {
+                        let mut entries = open.project.config.testbenches.iter().filter(|tb| tb.top.eq_ignore_ascii_case(&unit.name));
+                        entries.all(|tb| *tb == TestbenchConfig::new(&tb.top))
+                    })
                     .map(|unit| unit.name.clone())
                     .collect()
             })
@@ -379,11 +398,20 @@ impl AppState {
     /// Opens a source file in an editor tab and shows it. `path` may be
     /// relative to the project folder, as in the file list.
     pub fn open_source(&mut self, path: &Path) {
+        self.open_source_at(path, None);
+    }
+
+    /// The same, at `line` (from 1) if given.
+    pub fn open_source_at(&mut self, path: &Path, line: Option<usize>) {
         let full_path = match &self.open {
             Some(open) if path.is_relative() => open.project.root.join(path),
             _ => path.to_path_buf(),
         };
-        match self.editors.open(&full_path) {
+        let opened = match line {
+            Some(line) => self.editors.open_at(&full_path, line),
+            None => self.editors.open(&full_path),
+        };
+        match opened {
             Ok(()) => self.tab = MainTab::Source,
             Err(error) => {
                 self.session
@@ -391,6 +419,92 @@ impl AppState {
                 self.show_messages(MessageTab::Output);
             }
         }
+    }
+
+    /// Shows a source line that a message is about.
+    pub fn open_location(&mut self, location: &Location) {
+        self.open_source_at(&location.file, Some(location.line as usize));
+    }
+
+    /// Puts cursor A at the time a message was printed, in the waves of
+    /// the testbench that printed it (opening them if need be).
+    pub fn show_time(&mut self, link: &Link) {
+        let Some(time) = link.time else { return };
+        let path = match self.waves_of(link.testbench.as_deref()) {
+            Ok(path) => path,
+            Err(problem) => {
+                self.session.note(&problem, LogStyle::Warning);
+                self.show_messages(MessageTab::Output);
+                return;
+            }
+        };
+        if self.waves.path().as_ref() != Some(&path) {
+            self.open_run_waveform(&path);
+        }
+        self.tab = MainTab::Waves;
+        self.pending_time = Some((path, time));
+        self.apply_pending_time();
+    }
+
+    /// The waveform file of a testbench's latest run, or why there's none.
+    fn waves_of(&self, testbench: Option<&str>) -> Result<PathBuf, String> {
+        let found = self.open.as_ref().and_then(|open| {
+            let testbenches = &open.project.config.testbenches;
+            let testbench = testbenches.iter().find(|tb| Some(tb.display_name()) == testbench)?;
+            Some((testbench, open.project.root.join(open.project.wave_file(testbench))))
+        });
+        let Some((testbench, path)) = found else {
+            return Err("The testbench this message came from isn't in the project any more".to_string());
+        };
+        let name = testbench.display_name();
+        if self.session.current_test.as_deref() == Some(name) {
+            Err(format!("{name} is still running; its waves can be shown when it has finished"))
+        } else if !testbench.waves {
+            Err(format!("{name} doesn't record waves. Turn on \"Record on every run\" in its settings and run it again"))
+        } else if !path.is_file() {
+            Err(format!("There are no waves for {name} yet: run it first"))
+        } else {
+            Ok(path)
+        }
+    }
+
+    /// Moves the cursor once the waveform it's meant for has opened.
+    fn apply_pending_time(&mut self) {
+        let Some((path, time)) = &self.pending_time else { return };
+        if self.waves.path().as_ref() != Some(path) || self.waves.error.is_some() {
+            self.pending_time = None; // the user opened something else
+        } else if self.waves.wave.is_some() {
+            self.waves.cursors.primary = Some(*time);
+            self.waves.centre_request = Some(*time);
+            self.pending_time = None;
+        }
+    }
+
+    /// Opens the settings of testbench `index` for editing.
+    pub fn settings_form(&self, index: usize) -> Option<SettingsForm> {
+        let open = self.open.as_ref()?;
+        let testbench = open.project.config.testbenches.get(index)?;
+        let is_top = |file: &&PlannedFile| {
+            file.units.iter().any(|unit| unit.kind == UnitKind::Entity && unit.name.eq_ignore_ascii_case(&testbench.top))
+        };
+        // Without the source (say, it was removed) only the generics set
+        // in the project file are listed.
+        let source = open
+            .plan
+            .as_ref()
+            .ok()
+            .and_then(|plan| plan.files.iter().find(is_top))
+            .and_then(|file| std::fs::read(open.project.root.join(&file.source.path)).ok())
+            .unwrap_or_default();
+        let generics = entity_generics(&String::from_utf8_lossy(&source), &testbench.top);
+        Some(SettingsForm::new(testbench, generics))
+    }
+
+    pub fn save_testbench_settings(&mut self, settings: &TestbenchConfig) -> Result<(), String> {
+        let open = self.open.as_ref().ok_or("No project is open")?;
+        update_testbench(&open.project.file, settings).map_err(|error| error.to_string())?;
+        self.refresh_plan();
+        Ok(())
     }
 
     /// Opens the file declaring the signal at `path` (as in a waveform,
@@ -412,13 +526,7 @@ impl AppState {
             self.show_messages(MessageTab::Output);
             return;
         };
-        match self.editors.open_at(&file, line) {
-            Ok(()) => self.tab = MainTab::Source,
-            Err(error) => {
-                self.session.note(&format!("Can't open {}: {error}", file.display()), LogStyle::Error);
-                self.show_messages(MessageTab::Output);
-            }
-        }
+        self.open_source_at(&file, Some(line));
     }
 
     /// Saves the file in editor tab `index`. The file list then shows it
@@ -452,6 +560,39 @@ impl AppState {
         self.installed = default_library_dir()
             .map(|dir| installed_libraries(&dir))
             .unwrap_or_default();
+    }
+
+    /// Runs every testbench that can run, one after another.
+    pub fn run_all_testbenches(&mut self) {
+        let Some(open) = &self.open else { return };
+        let testbenches: Vec<TestbenchConfig> = self
+            .runnable_testbenches()
+            .into_iter()
+            .map(|index| open.project.config.testbenches[index].clone())
+            .collect();
+        if testbenches.is_empty() || !self.can_build() {
+            return;
+        }
+        self.session.test_results.clear();
+        self.start_job(Job::RunAll { testbenches });
+        self.running_all = true;
+        self.show_messages(MessageTab::Tests);
+    }
+
+    /// Chooses the testbench called `name` and shows the waves of its
+    /// latest run (a click in the results table).
+    pub fn show_test(&mut self, name: &str) {
+        let Some(open) = &self.open else { return };
+        let Some(index) = open.project.config.testbenches.iter().position(|tb| tb.display_name() == name) else { return };
+        if !self.is_busy() {
+            self.selected_testbench = index;
+        }
+        if let Some(file) = self.session.result_of(name).and_then(|result| result.wave_file.clone()) {
+            if self.waves.path().as_ref() != Some(&file) {
+                self.open_run_waveform(&file);
+            }
+            self.tab = MainTab::Waves;
+        }
     }
 
     /// Selects testbench `top` and runs it (right-click → Run).
@@ -537,16 +678,19 @@ impl AppState {
         self.job = None;
         self.refresh_plan();
         self.refresh_installed();
-        if self.session.error_count() > 0 {
+        if std::mem::take(&mut self.running_all) {
+            self.show_messages(MessageTab::Tests);
+        } else if self.session.error_count() > 0 {
             // After a failed build or run, show the errors straight away.
             self.show_messages(MessageTab::Problems);
-        } else if let (true, Some(wave_file)) = (outcome.succeeded, &outcome.wave_file) {
-            // After a successful run, show its waveform.
+        }
+        // Also after a failed run: that's when waves are needed most.
+        if let (false, Some(wave_file)) = (outcome.cancelled, &outcome.wave_file) {
             self.open_run_waveform(wave_file);
         }
     }
 
-    /// Selects a problem, and the file it's in if that's a project file.
+    /// Selects a problem and opens the line it's about.
     pub fn select_problem(&mut self, index: usize) {
         self.selected_problem = Some(index);
         let file = self.session.problems.get(index).and_then(|p| p.location.as_ref()).map(|l| l.file.clone());
@@ -554,6 +698,12 @@ impl AppState {
             && self.planned_file(&file).is_some()
         {
             self.selected_file = Some(file);
+        }
+        let link = self.session.problems.get(index).and_then(|problem| problem.link.clone());
+        match link {
+            Some(Link { location: Some(location), .. }) => self.open_location(&location),
+            Some(link) => self.show_time(&link),
+            None => {}
         }
     }
 
@@ -626,14 +776,24 @@ mod tests {
         }
     }
 
+    /// nvc runs started at the same moment can fail with "fstWriterCreate
+    /// failed" (see project's real_build tests), so they take turns.
+    static ONE_SIMULATION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Runs a job the way the window does: start it, then poll whenever
     /// woken until it's done.
     fn run_to_completion(state: &mut AppState, job: Job) {
+        let _turn = ONE_SIMULATION_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        run_until_done(state, |state| state.start_job(job));
+    }
+
+    /// Does `action`, then polls until the work it started is done.
+    fn run_until_done(state: &mut AppState, action: impl FnOnce(&mut AppState)) {
         let (wake_sender, woken) = mpsc::channel();
         state.set_waker(move || {
             let _ = wake_sender.send(());
         });
-        state.start_job(job);
+        action(state);
         while state.is_busy() || state.waves.is_opening() {
             woken.recv_timeout(Duration::from_secs(60)).expect("job took too long");
             state.poll();
@@ -712,6 +872,11 @@ mod tests {
     #[test]
     fn testbenches_follow_their_files_out_and_back_in() {
         let folder = copy_of_project("three_libs", "app_testbenches_follow_files");
+        // A testbench without settings of its own (see the next test).
+        let file = folder.join("project.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let (plain, _) = text.split_once("generics = ").unwrap();
+        std::fs::write(&file, plain).unwrap();
         let mut state = AppState::new(RecentProjects::default());
         state.open_project(&folder);
         assert_eq!(state.runnable_testbenches(), [0]);
@@ -898,6 +1063,101 @@ mod tests {
         assert!(state.session.error_count() >= 1);
         state.select_problem(0);
         assert_eq!(state.selected_file.as_deref(), Some(Path::new("src/b_adder.vhd")));
+    }
+
+    #[test]
+    fn testbench_settings_survive_removing_the_file() {
+        let folder = copy_of_project("three_libs", "app_testbench_settings_survive");
+        let mut state = AppState::new(RecentProjects::default());
+        state.open_project(&folder);
+        state.remove_file("tb_lib", Path::new("tb/top_tb.vhd"));
+        assert!(state.runnable_testbenches().is_empty(), "not offered without its file");
+        state.add_files("tb_lib", &[folder.join("tb").join("top_tb.vhd")]);
+        assert_eq!(state.runnable_testbenches().len(), 1);
+        assert_eq!(state.selected_testbench().unwrap().generics["OFFSET"], "5");
+    }
+
+    #[test]
+    fn testbench_settings_are_read_and_saved() {
+        let folder = copy_of_project("three_libs", "app_testbench_settings");
+        let mut state = AppState::new(RecentProjects::default());
+        state.open_project(&folder);
+
+        let mut form = state.settings_form(0).unwrap();
+        assert_eq!(form.testbench_name(), "top_tb");
+        let offset = &mut form.generics[0];
+        let declared = offset.declared.as_ref().expect("found in the source");
+        assert_eq!((declared.vhdl_type.as_str(), declared.default.as_deref()), ("integer", Some("0")));
+        assert_eq!(offset.value, "5");
+        offset.value = "-3".to_string();
+        form.stop_time = "500 ns".to_string();
+        state.save_testbench_settings(&form.settings().unwrap()).unwrap();
+
+        let testbench = state.selected_testbench().unwrap();
+        assert_eq!(testbench.generics["OFFSET"], "-3");
+        assert_eq!(testbench.stop_time, SimTime::parse("500 ns"));
+        let text = std::fs::read_to_string(folder.join("project.toml")).unwrap();
+        assert!(text.starts_with("# A three-library design"), "comments stay:\n{text}");
+        assert!(state.settings_form(7).is_none());
+    }
+
+    #[test]
+    fn run_all_then_follow_the_failure() {
+        let mut state = AppState::new(RecentProjects::default());
+        if !nvc_available(&state) {
+            return;
+        }
+        let folder = copy_of_project("three_libs", "app_run_all");
+        let bad = "entity bad_tb is end;\narchitecture sim of bad_tb is\n  signal s : bit;\nbegin\n  process begin\n    \
+                   s <= '1'; wait for 7 ns;\n    report \"off by one\" severity error;\n    wait for 5 ns;\n    wait;\n  \
+                   end process;\nend;\n";
+        std::fs::write(folder.join("tb/bad_tb.vhd"), bad).unwrap();
+        state.open_project(&folder);
+        state.add_files("tb_lib", &[folder.join("tb").join("bad_tb.vhd")]);
+        project::add_testbenches(&folder.join("project.toml"), &["bad_tb".to_string()]).unwrap();
+        state.refresh_plan();
+        assert_eq!(state.runnable_testbenches().len(), 2);
+
+        let _turn = ONE_SIMULATION_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        run_until_done(&mut state, AppState::run_all_testbenches);
+        assert_eq!(state.messages, MessageTab::Tests);
+        assert_eq!(state.session.last_outcome.as_ref().unwrap().summary, "1 passed, 1 failed");
+        assert_eq!(state.session.result_of("top_tb").unwrap().status, project::TestStatus::Passed);
+        assert_eq!(state.session.result_of("bad_tb").unwrap().details, "At 7 ns: off by one");
+
+        // Its time, in its own waves, which have to be opened first.
+        let problem = state.session.problems[0].clone();
+        assert_eq!(problem.message, "off by one");
+        run_until_done(&mut state, |state| state.show_time(problem.link.as_ref().unwrap()));
+        assert_eq!(state.waves.path(), state.session.result_of("bad_tb").unwrap().wave_file);
+        assert_eq!(state.waves.cursors.primary, SimTime::parse("7 ns"));
+        assert_eq!(state.tab, MainTab::Waves);
+
+        // Its line, in the source.
+        state.select_problem(0);
+        assert_eq!(state.tab, MainTab::Source);
+        let file = state.editors.active_file().unwrap();
+        assert!(file.path.ends_with("bad_tb.vhd"));
+        assert_eq!(file.go_to_line, Some(7));
+
+        // The other testbench's waves, from the results table.
+        run_until_done(&mut state, |state| state.show_test("top_tb"));
+        assert_eq!(state.selected_testbench().unwrap().top, "top_tb");
+        assert_eq!(state.waves.path(), state.session.result_of("top_tb").unwrap().wave_file);
+
+        // Running one again replaces only its own result, and a failed
+        // run opens its waves too.
+        run_until_done(&mut state, |state| state.run_testbench_named("bad_tb"));
+        assert_eq!(state.session.test_results.len(), 2);
+        assert_eq!(state.messages, MessageTab::Problems);
+        assert_eq!(state.waves.path(), state.session.result_of("bad_tb").unwrap().wave_file);
+
+        // Without recorded waves it says so rather than showing old ones.
+        let mut settings = state.selected_testbench().unwrap().clone();
+        settings.waves = false;
+        state.save_testbench_settings(&settings).unwrap();
+        state.show_time(problem.link.as_ref().unwrap());
+        assert!(state.session.log.last().unwrap().text.contains("doesn't record waves"));
     }
 
     #[test]

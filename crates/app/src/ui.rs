@@ -17,6 +17,7 @@ use eframe::egui::{self, Frame, Margin, RichText};
 use crate::editor_ui::{CloseRequest, FindBar};
 use crate::icons::{Icon, IconButton, TabAction, tab};
 use crate::recent::RecentProjects;
+use crate::settings_form::SettingsForm;
 use crate::sidebar::{Sidebar, SidebarView};
 use crate::state::{AppState, MainTab};
 use crate::theme;
@@ -39,6 +40,8 @@ pub struct StudioApp {
     /// The user answered that question for the window: let it close.
     allow_close: bool,
     find: FindBar,
+    /// The testbench settings dialog, while it's open.
+    pub settings: Option<SettingsForm>,
     pub sidebar: Sidebar,
     /// A waveform was open last frame (see `offer_signals`).
     had_waveform: bool,
@@ -92,6 +95,7 @@ impl StudioApp {
             close_request: None,
             allow_close: false,
             find: FindBar::default(),
+            settings: None,
             sidebar: Sidebar::new(),
             had_waveform: false,
             keys_handled_in_frame: None,
@@ -127,10 +131,24 @@ impl StudioApp {
             }
             ui.separator();
             self.testbench_picker(ui);
+            let choice = self.state.selected_testbench().is_some().then_some(self.state.selected_testbench);
+            let button = IconButton::new(Icon::Settings, "Testbench settings").icon_only();
+            if ui
+                .add_enabled(choice.is_some() && !self.state.is_busy(), button)
+                .on_hover_text("This testbench's generics, stop time and options")
+                .clicked()
+            {
+                self.settings = choice.and_then(|index| self.state.settings_form(index));
+            }
             self.run_or_stop_button(ui);
             let build = ui.add_enabled(self.state.can_build(), IconButton::new(Icon::Build, "Build"));
             if build.on_hover_text("Compile what changed, in dependency order (F7)").clicked() {
                 self.state.start_job(Job::Build { force: false });
+            }
+            let can_run = self.state.can_build() && !self.state.runnable_testbenches().is_empty();
+            let run_all = ui.add_enabled(can_run, IconButton::new(Icon::RunAll, "Run all"));
+            if run_all.on_hover_text("Build, then run every testbench and list the results").clicked() {
+                self.state.run_all_testbenches();
             }
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -304,7 +322,8 @@ impl eframe::App for StudioApp {
         // egui may draw a frame twice to settle its layout, and both
         // passes see the same keys; act on them only once.
         let frame_number = ctx.cumulative_frame_nr();
-        if self.keys_handled_in_frame != Some(frame_number) && self.close_request.is_none() && self.state.tcllib_offer.is_none() {
+        let dialog_open = self.close_request.is_some() || self.state.tcllib_offer.is_some() || self.settings.is_some();
+        if self.keys_handled_in_frame != Some(frame_number) && !dialog_open {
             self.keys_handled_in_frame = Some(frame_number);
             crate::shortcuts::handle(&ctx, &mut self.state);
         }
@@ -318,11 +337,14 @@ impl eframe::App for StudioApp {
         }
         egui::Panel::bottom("status").exact_size(30.0).frame(frame(10, 0)).show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("rail").exact_size(60.0).frame(frame(5, 6)).show(ui, |ui| self.rail(ui));
+        // Sizes chosen in a big window mustn't fill a small one.
+        let window = ctx.content_rect().size();
         if self.sidebar.open {
             egui::Panel::left("sidebar")
                 .resizable(true)
                 .default_size(244.0)
                 .min_size(150.0)
+                .max_size(window.x * 0.45)
                 .frame(frame(8, 6))
                 .show(ui, |ui| self.sidebar_panel(ui));
         }
@@ -333,6 +355,7 @@ impl eframe::App for StudioApp {
             .resizable(self.state.messages_open)
             .default_size(220.0)
             .min_size(if self.state.messages_open { 120.0 } else { 0.0 })
+            .max_size(window.y * 0.5)
             .show(ui, |ui| self.messages_panel(ui));
         egui::Panel::top("tabs").exact_size(34.0).frame(frame(0, 0)).show(ui, |ui| self.tab_strip(ui));
         let main_frame = Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(Margin::symmetric(6, 5));
@@ -341,6 +364,7 @@ impl eframe::App for StudioApp {
             MainTab::Source => crate::editor_ui::editor_view(ui, &mut self.state, &mut self.find),
         });
         crate::tcllib_dialog::show(&ctx, &mut self.state);
+        crate::settings_dialog::show(&ctx, &mut self.state, &mut self.settings);
         crate::editor_ui::unsaved_changes_dialog(&ctx, &mut self.state, &mut self.close_request, &mut self.allow_close);
     }
 

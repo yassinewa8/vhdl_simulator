@@ -7,6 +7,7 @@
 //! - `recent`: the recent projects list
 //! - `shortcuts`: the keyboard shortcuts; `history`: undo in the wave view
 //! - `ui`: the window's frame; `menus`, `sidebar` and `messages` draw its parts
+//! - `settings_form`, `settings_dialog`: a testbench's settings (logic, drawing)
 //! - `tcllib_dialog`: offers to download Tcllib when an OSVVM install needs it
 //! - `theme`, `icons`: colours, fonts, and the icon buttons and tabs
 
@@ -23,6 +24,8 @@ mod png_export;
 mod recent;
 mod row_layout;
 mod session;
+mod settings_dialog;
+mod settings_form;
 mod shortcuts;
 mod sidebar;
 mod state;

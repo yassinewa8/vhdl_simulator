@@ -80,6 +80,8 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 | `hierarchy.rs` | `design_hierarchy(plan, top)`: tree of instances below a testbench, from the scanner's `instances` (label, parent entity, target). Architectures in separate files count; recursion is cut. |
 | `highlight.rs` | Splits VHDL into coloured pieces (keywords, types, comments, literals, numbers) for the editor; never fails on half-typed text. |
 | `edit.rs` | `remove_file`: edit project.toml in place with `toml_edit`, keeping comments. |
+| `generics.rs` | `entity_generics`: an entity's generics with type and default, from its source text. |
+| `run_tests.rs` | `run_test` (one testbench → `TestResult`), `run_tests` (build once, then each in turn), `summarise`. |
 | `scanner.rs` | Token-based VHDL scanner: units defined, names referenced, instances (label + which architecture they're in). |
 | `order.rs` | Dependency graph, topological compile order, cycle reporting. |
 | `state.rs` | Content fingerprints in `build/build-state.toml`; what needs recompiling. |
@@ -103,13 +105,14 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs`,
 |---|---|
 | `main.rs` | Starts eframe. `app <project>` or `app <file.fst>`. |
 | `state.rs` | `AppState`: project, nvc, jobs, session, `waves`; actions (open project, start job, poll, open waveform after a run). Owns the *waker* (egui `request_repaint`). |
-| `worker.rs` | `Job` (Build / Run / Install) on a thread; `WorkerMessage`s through a channel; `JobOutcome` (incl. `wave_file`). |
+| `worker.rs` | `Job` (Build / Run / RunAll / Install) on a thread; `WorkerMessage`s through a channel; `JobOutcome` (incl. `wave_file`). |
 | `session.rs` | Output log, Problems list, progress line (from worker messages). |
+| `settings_form.rs`, `settings_dialog.rs` | Testbench settings: the fields and their checks (no egui), and the dialog. |
 | `recent.rs` | Recent projects list (saved via eframe storage). |
 | `ui.rs` | The window's frame (`StudioApp`): toolbar, tabs, status bar, "nvc not found" banner, and where each panel goes. |
 | `menus.rs` | The menu behind the menu button (project, waveform, add files). |
 | `sidebar.rs` | The icon strip and the views it switches between: Files, Design, Signals, Tests, Libraries. |
-| `messages.rs` | The bottom panel: Output and Problems. |
+| `messages.rs` | The bottom panel: Output, Problems and Test results; clicks on messages. |
 | `theme.rs` | Fonts, sizes and colours of the dark and light themes (a test checks text contrast). |
 | `icons.rs` | Line icons drawn on a 16 x 16 grid; toolbar buttons, sidebar buttons and tabs. |
 | `editor.rs` | `Editors` / `OpenFile`: source files in tabs; modified?, save (keeps CRLF), non-UTF-8 → read-only, reload or warn when changed on disk, `find_next`. |

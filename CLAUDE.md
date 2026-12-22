@@ -79,6 +79,10 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
   right-click a testbench file / the top of the Hierarchy tree) compiles
   only what that testbench needs, so broken unrelated files don't block
   it. Live Output and a Problems list sit in a bottom panel.
+- **Workflow:** click an error to open its line, a simulation message to
+  show its time in that testbench's waves; Run all with a Test results
+  table; testbench settings (generics read from the source, stop time,
+  waves, nvc options) saved to project.toml keeping comments.
 - **Libraries menu:** installs OSVVM, UVVM and Intel/Altera Quartus vendor
   libraries with nvc's own `install-*.sh` scripts (run with bash).
 - **Left panel:** Files (by library) or Hierarchy (testbench on top, the
@@ -111,21 +115,15 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
 ### GUI rebuild in progress (branch `new-gui`)
 
 The window is being rebuilt to match `mockup/index.html`; see the last
-decisions in `docs/PLAN.md` for the steps. Steps 1 (window frame) and 2
-(waves) are done; next is step 3 (workflow), which covers items 1 to 4
-below. "Left panel", "Libraries menu" and "Hierarchy" above are now the
+decisions in `docs/PLAN.md` for the steps. All three steps (window frame,
+waves, workflow) are done; it hasn't been merged into `main` yet. "Left panel", "Libraries menu" and "Hierarchy" above are now the
 sidebar's Files, Libraries and Design views.
 
 ### Next steps (the user picks; suggested order)
 
-1. Click an error in Problems to open the file at that line (the editor
-   can already open at a line: `Editors::open_at`).
-2. Click a report/assert message to move the wave cursor to its time.
-3. Run all testbenches with a pass/fail table; `cli test` with JUnit XML.
-4. Testbench settings (generics, stop time) editable in the GUI; removing
-   a testbench's file currently loses those settings.
-5. Open in external editor; rebuild when files change; filter Problems.
-6. Phase 6 (command layer, console, Tcl `.do` compatibility), then Phase 7
+1. `cli test` with JUnit XML (`project::run_tests` does the running).
+2. Open in external editor; rebuild when files change; filter Problems.
+3. Phase 6 (command layer, console, Tcl `.do` compatibility), then Phase 7
    (installer, bundled nvc, first-run wizard).
 - Still pending from Phase 4: the user's comparison against Questa.
 

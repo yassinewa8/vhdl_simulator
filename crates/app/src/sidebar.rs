@@ -262,6 +262,7 @@ impl StudioApp {
         }
         let can_build = self.state.can_build();
         let mut run = None;
+        let mut settings = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for (index, name, top) in &testbenches {
                 ui.horizontal(|ui| {
@@ -271,15 +272,30 @@ impl StudioApp {
                         run = Some(top.clone());
                     }
                     let selected = self.state.selected_testbench == *index;
-                    let row = ui.add_enabled(!self.state.is_busy(), egui::Button::selectable(selected, name).truncate());
-                    if row.clicked() {
-                        self.state.selected_testbench = *index;
-                    }
+                    let (result, colour) = crate::messages::result_text(ui.visuals(), &self.state.session, name);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.colored_label(colour, result);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let button = egui::Button::selectable(selected, name).truncate();
+                            let row = ui.add_enabled(!self.state.is_busy(), button);
+                            if row.clicked() {
+                                self.state.selected_testbench = *index;
+                            }
+                            row.context_menu(|ui| {
+                                if ui.button("Settings…").clicked() {
+                                    settings = Some(*index);
+                                }
+                            });
+                        });
+                    });
                 });
             }
         });
         if let Some(top) = run {
             self.state.run_testbench_named(&top);
+        }
+        if let Some(index) = settings {
+            self.settings = self.state.settings_form(index);
         }
     }
 

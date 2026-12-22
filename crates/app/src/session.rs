@@ -5,8 +5,8 @@
 //! be tested. The window only draws it.
 
 use nvc::{OutputItem, Step, format_item};
-use project::BuildEvent;
-use studio_core::{Location, Severity};
+use project::{BuildEvent, TestResult, TestStatus};
+use studio_core::{Location, Severity, SimTime};
 
 use crate::worker::{JobOutcome, WorkerMessage};
 
@@ -37,10 +37,38 @@ impl LogStyle {
     }
 }
 
+/// Where a message leads when it's clicked: its line in the source, its
+/// time in the waves, or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub location: Option<Location>,
+    pub time: Option<SimTime>,
+    /// Display name of the testbench that was running, whose waves `time`
+    /// is about.
+    pub testbench: Option<String>,
+}
+
+impl Link {
+    /// `None` if the message leads nowhere.
+    pub fn from_item(item: &OutputItem, testbench: Option<&str>) -> Option<Link> {
+        let (location, time) = match item {
+            OutputItem::Diagnostic(diagnostic) => (diagnostic.location.clone(), None),
+            OutputItem::SimMessage(message) => (message.location.clone(), Some(message.time)),
+            OutputItem::Text(_) => (None, None),
+        };
+        (location.is_some() || time.is_some()).then(|| Link {
+            location,
+            time,
+            testbench: testbench.map(str::to_string),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
     pub text: String,
     pub style: LogStyle,
+    pub link: Option<Link>,
 }
 
 /// One entry in the Problems list: a warning or error from nvc.
@@ -49,18 +77,21 @@ pub struct Problem {
     pub severity: Severity,
     pub message: String,
     pub location: Option<Location>,
+    pub link: Option<Link>,
     /// nvc's full message, including the source snippet, as printed.
     pub details: String,
 }
 
 impl Problem {
     /// A problem for nvc messages that are warnings or worse.
-    fn from_item(item: &OutputItem) -> Option<Problem> {
+    fn from_item(item: &OutputItem, testbench: Option<&str>) -> Option<Problem> {
+        let link = Link::from_item(item, testbench);
         let problem = match item {
             OutputItem::Diagnostic(diagnostic) => Problem {
                 severity: diagnostic.severity,
                 message: diagnostic.message.clone(),
                 location: diagnostic.location.clone(),
+                link,
                 details: if diagnostic.raw.is_empty() {
                     format_item(item)
                 } else {
@@ -69,8 +100,9 @@ impl Problem {
             },
             OutputItem::SimMessage(message) => Problem {
                 severity: message.severity,
-                message: format!("[{}] {}", message.time, message.message),
+                message: message.message.clone(),
                 location: message.location.clone(),
+                link,
                 details: message.raw.clone(),
             },
             OutputItem::Text(_) => return None,
@@ -88,6 +120,10 @@ pub struct Session {
     pub progress: Option<String>,
     /// How the last job ended.
     pub last_outcome: Option<JobOutcome>,
+    /// The latest result of each testbench that has run.
+    pub test_results: Vec<TestResult>,
+    /// Display name of the testbench running now.
+    pub current_test: Option<String>,
 }
 
 impl Session {
@@ -96,6 +132,7 @@ impl Session {
     pub fn begin_job(&mut self, description: &str) {
         self.problems.clear();
         self.last_outcome = None;
+        self.current_test = None;
         self.progress = Some(format!("{description}…"));
         if !self.log.is_empty() {
             self.push("", LogStyle::Plain);
@@ -117,6 +154,20 @@ impl Session {
         match message {
             WorkerMessage::Event(event) => self.handle_event(event),
             WorkerMessage::Line(text) => self.push(&text, LogStyle::Plain),
+            WorkerMessage::TestStarted(name) => {
+                // Drawn as "Running" from now on, not with its old result.
+                self.test_results.retain(|result| result.name != name);
+                self.current_test = Some(name);
+            }
+            WorkerMessage::TestFinished(result) => {
+                self.current_test = None;
+                // nvc's own errors are in the log already.
+                if result.first_error.is_none() && result.status == TestStatus::Failed {
+                    self.push(&result.details, LogStyle::Error);
+                }
+                self.test_results.retain(|old| old.name != result.name);
+                self.test_results.push(result);
+            }
             // The window asks the user (`AppState::tcllib_offer`).
             WorkerMessage::TcllibMissing { .. } => {}
             WorkerMessage::Finished(outcome) => {
@@ -129,6 +180,7 @@ impl Session {
                 };
                 self.push(&outcome.summary, style);
                 self.progress = None;
+                self.current_test = None;
                 self.last_outcome = Some(outcome);
             }
         }
@@ -180,20 +232,31 @@ impl Session {
             }
             BuildEvent::Output(item) => {
                 let style = LogStyle::for_severity(item.severity());
+                let link = Link::from_item(&item, self.current_test.as_deref());
                 for line in format_item(&item).lines() {
-                    self.push(line, style);
+                    self.push_line(line, style, link.clone());
                 }
-                if let Some(problem) = Problem::from_item(&item) {
+                if let Some(problem) = Problem::from_item(&item, self.current_test.as_deref()) {
                     self.problems.push(problem);
                 }
             }
         }
     }
 
+    /// The latest result of the testbench with this display name.
+    pub fn result_of(&self, name: &str) -> Option<&TestResult> {
+        self.test_results.iter().find(|result| result.name == name)
+    }
+
     fn push(&mut self, text: &str, style: LogStyle) {
+        self.push_line(text, style, None);
+    }
+
+    fn push_line(&mut self, text: &str, style: LogStyle, link: Option<Link>) {
         self.log.push(LogLine {
             text: text.to_string(),
             style,
+            link,
         });
         if self.log.len() > MAX_LOG_LINES {
             // Drop a chunk at once rather than one line per message, so

@@ -17,7 +17,10 @@ use nvc::{
     CancelToken, InstallError, InstallOptions, NvcInstall, TcllibError, default_tcllib_dir, download_tcllib, find_bash,
     install_package,
 };
-use project::{BuildEvent, BuildPlan, Project, TestbenchConfig, plan_build, run_build, run_testbench};
+use project::{
+    BuildEvent, BuildPlan, Project, TestEvent, TestResult, TestStatus, TestbenchConfig, plan_build, run_build, run_test,
+    run_tests, summarise,
+};
 
 /// Something the worker can do.
 #[derive(Debug, Clone)]
@@ -26,6 +29,8 @@ pub enum Job {
     Build { force: bool },
     /// Build, then elaborate and run a testbench.
     Run { testbench: TestbenchConfig },
+    /// Build, then run these testbenches one after another.
+    RunAll { testbenches: Vec<TestbenchConfig> },
     /// Install a library package such as `osvvm`. `quartus_root` is the
     /// Quartus folder, for the `quartus` package only. `download_tcllib`:
     /// the user agreed to download Tcllib first (see `TcllibMissing`).
@@ -43,6 +48,7 @@ impl Job {
             Job::Build { force: false } => "Build".to_string(),
             Job::Build { force: true } => "Rebuild all".to_string(),
             Job::Run { testbench } => format!("Run {}", testbench.display_name()),
+            Job::RunAll { testbenches } => format!("Run all {} testbenches", testbenches.len()),
             Job::Install { package, .. } => format!("Install {package}"),
         }
     }
@@ -55,6 +61,9 @@ pub enum WorkerMessage {
     Event(BuildEvent),
     /// A plain line of text for the log (e.g. install script output).
     Line(String),
+    /// The testbench with this display name is about to run.
+    TestStarted(String),
+    TestFinished(TestResult),
     /// This package's install needs Tcllib, which isn't there: ask the user
     /// whether to download it.
     TcllibMissing { package: String },
@@ -110,6 +119,10 @@ pub fn run_job(job: &Job, context: &JobContext, cancel: &CancelToken, send: &mut
         },
         Job::Run { testbench } => match &context.project {
             Some(project) => build_and_run(project, &context.nvc, testbench, cancel, send),
+            None => JobOutcome::failed("No project is open"),
+        },
+        Job::RunAll { testbenches } => match &context.project {
+            Some(project) => run_all(project, &context.nvc, testbenches, cancel, send),
             None => JobOutcome::failed("No project is open"),
         },
     };
@@ -168,31 +181,57 @@ fn build_and_run(
 ) -> JobOutcome {
     let (build_outcome, plan) = build(project, nvc, false, Some(&testbench.top), cancel, send);
     let Some(plan) = plan else {
+        if !build_outcome.cancelled {
+            send(WorkerMessage::TestFinished(TestResult::not_built(testbench)));
+        }
         return build_outcome;
     };
     send(WorkerMessage::Line(build_outcome.summary));
 
     let name = testbench.display_name();
-    match run_testbench(project, &plan, testbench, nvc, cancel, &mut |event| send(WorkerMessage::Event(event))) {
-        Ok(outcome) => {
-            if let Some(file) = &outcome.wave_file {
-                send(WorkerMessage::Line(format!("Waveform: {}", file.display())));
-            }
-            let cancelled = outcome.reports.iter().any(|report| report.process.cancelled);
-            let result = if cancelled {
-                "STOPPED"
-            } else if outcome.passed() {
-                "PASSED"
-            } else {
-                "FAILED"
-            };
-            JobOutcome {
-                succeeded: outcome.passed(),
-                cancelled,
-                summary: format!("{name} {result}"),
-                wave_file: outcome.wave_file,
-            }
-        }
+    send(WorkerMessage::TestStarted(name.to_string()));
+    let result = run_test(project, &plan, testbench, nvc, cancel, &mut |event| send(WorkerMessage::Event(event)));
+    if let Some(file) = &result.wave_file {
+        send(WorkerMessage::Line(format!("Waveform: {}", file.display())));
+    }
+    let word = match result.status {
+        TestStatus::Passed => "PASSED",
+        TestStatus::Stopped => "STOPPED",
+        TestStatus::Failed | TestStatus::NotBuilt => "FAILED",
+    };
+    let outcome = JobOutcome {
+        succeeded: result.status == TestStatus::Passed,
+        cancelled: result.status == TestStatus::Stopped,
+        summary: format!("{name} {word}"),
+        wave_file: result.wave_file.clone(),
+    };
+    send(WorkerMessage::TestFinished(result));
+    outcome
+}
+
+/// Builds the project and runs every testbench in turn.
+fn run_all(
+    project: &Project,
+    nvc: &NvcInstall,
+    testbenches: &[TestbenchConfig],
+    cancel: &CancelToken,
+    send: &mut dyn FnMut(WorkerMessage),
+) -> JobOutcome {
+    let results = run_tests(project, testbenches, nvc, cancel, &mut |event| {
+        send(match event {
+            TestEvent::Build(event) => WorkerMessage::Event(event),
+            TestEvent::Warning(text) => WorkerMessage::Line(format!("warning: {text}")),
+            TestEvent::Started(name) => WorkerMessage::TestStarted(name),
+            TestEvent::Finished(result) => WorkerMessage::TestFinished(result),
+        });
+    });
+    match results {
+        Ok(results) => JobOutcome {
+            succeeded: results.len() == testbenches.len() && results.iter().all(|r| r.status == TestStatus::Passed),
+            cancelled: cancel.is_cancelled(),
+            summary: summarise(&results, testbenches.len()),
+            wave_file: None,
+        },
         Err(error) => JobOutcome::failed(error.to_string()),
     }
 }

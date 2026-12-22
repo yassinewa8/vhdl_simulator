@@ -5,11 +5,12 @@
 //! it. Saving the whole [`ProjectConfig`](crate::ProjectConfig) instead
 //! would throw the comments away.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
-use crate::config::ProjectError;
+use crate::config::{ProjectError, TestbenchConfig};
 
 /// Takes `file` (a path relative to the project folder, as in a build
 /// plan) out of `library` in the project file, and saves it. The file
@@ -47,6 +48,13 @@ pub fn remove_testbenches(project_file: &Path, tops: &[String]) -> Result<(), Pr
         remove_testbenches_from(document, tops);
         Ok(())
     })
+}
+
+/// Changes the settings of the testbench whose display name is `settings`'
+/// (its name and top entity aren't changed). Only settings that differ
+/// from what the file says are touched.
+pub fn update_testbench(project_file: &Path, settings: &TestbenchConfig) -> Result<(), ProjectError> {
+    edit_file(project_file, |document| update_testbench_in(document, settings))
 }
 
 /// Reads the project file, lets `change` edit it, and writes it back.
@@ -194,6 +202,96 @@ fn remove_testbenches_from(document: &mut DocumentMut, tops: &[String]) {
     if testbenches.is_empty() {
         document.remove("testbench");
     }
+}
+
+fn update_testbench_in(document: &mut DocumentMut, settings: &TestbenchConfig) -> Result<(), String> {
+    let name = settings.display_name();
+    let entry = document
+        .get_mut("testbench")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|testbenches| {
+            testbenches.iter_mut().find(|table| {
+                let shown = table.get("name").or_else(|| table.get("top")).and_then(Item::as_str);
+                shown.is_some_and(|shown| shown.eq_ignore_ascii_case(name))
+            })
+        })
+        .ok_or_else(|| format!("there is no testbench '{name}'"))?;
+    // As a document of its own: a table's own text leaves out sections
+    // below it, such as `[testbench.generics]`.
+    let text = DocumentMut::from(entry.clone()).to_string();
+    let before: TestbenchConfig =
+        toml::from_str(&text).map_err(|error| format!("testbench '{name}': {error}"))?;
+
+    if settings.stop_time != before.stop_time {
+        set_or_remove(entry, "stop_time", settings.stop_time.map(|time| time.to_string().into()));
+    }
+    if settings.waves != before.waves {
+        // Recording is the default, so it needs no setting.
+        set_or_remove(entry, "waves", (!settings.waves).then(|| false.into()));
+    }
+    for (key, now, then) in [
+        ("elaborate_args", &settings.elaborate_args, &before.elaborate_args),
+        ("run_args", &settings.run_args, &before.run_args),
+    ] {
+        if now != then {
+            set_or_remove(entry, key, (!now.is_empty()).then(|| now.iter().collect::<Array>().into()));
+        }
+    }
+    update_generics(entry, &settings.generics, &before.generics);
+    Ok(())
+}
+
+fn update_generics(entry: &mut Table, now: &BTreeMap<String, String>, before: &BTreeMap<String, String>) {
+    if now == before {
+        return;
+    }
+    if entry.get("generics").is_none() {
+        entry.insert("generics", value(InlineTable::new()));
+    }
+    // Written `{ A = 1 }` or as a `[testbench.generics]` section.
+    let Some(generics) = entry.get_mut("generics").and_then(Item::as_table_like_mut) else { return };
+    for name in before.keys().filter(|name| !now.contains_key(*name)) {
+        generics.remove(name);
+    }
+    for (name, text) in now.iter().filter(|(name, text)| before.get(*name) != Some(text)) {
+        set_value(generics.entry(name).or_insert(Item::None), generic_value(text));
+    }
+    if generics.is_empty() {
+        entry.remove("generics");
+    }
+}
+
+/// A generic's value as people write it in TOML: numbers and booleans
+/// without quotes. Only if that reads back as exactly the same text, so
+/// `007` stays text.
+fn generic_value(text: &str) -> Value {
+    if let Ok(number) = text.parse::<i64>()
+        && number.to_string() == text
+    {
+        return number.into();
+    }
+    match text {
+        "true" => true.into(),
+        "false" => false.into(),
+        _ => text.into(),
+    }
+}
+
+fn set_or_remove(entry: &mut Table, key: &str, new: Option<Value>) {
+    match new {
+        Some(new) => set_value(entry.entry(key).or_insert(Item::None), new),
+        None => {
+            entry.remove(key);
+        }
+    }
+}
+
+/// Replaces a value, keeping the spaces and comment around the old one.
+fn set_value(item: &mut Item, mut new: Value) {
+    if let Some(old) = item.as_value() {
+        *new.decor_mut() = old.decor().clone();
+    }
+    *item = Item::Value(new);
 }
 
 /// Removes item `position` from a list without losing comments.
@@ -354,6 +452,85 @@ files = [
 
         let one_line = add_file_to_text(PROJECT, "util", "extra/x.vhd").unwrap();
         assert!(one_line.contains("files = [\"util/*.vhd\", \"extra/x.vhd\"]"), "{one_line}");
+    }
+
+    const TESTBENCHES: &str = "\
+# My project
+[project]
+name = \"p\"
+
+# The quick one
+[[testbench]]
+top = \"a_tb\"
+generics = { WIDTH = 8, NAME = \"x\" } # small
+stop_time = \"10 us\"   # plenty
+
+[[testbench]]
+top = \"a_tb\"
+name = \"slow\"
+run_args = [\"--stats\"]
+[testbench.generics]
+WIDTH = 64 # big
+";
+
+    /// The settings of testbench `name` after `change`, and the new text.
+    fn change_settings(name: &str, change: impl FnOnce(&mut TestbenchConfig)) -> (TestbenchConfig, String) {
+        let find = |text: &str| {
+            let config = ProjectConfig::from_toml(text, Path::new("project.toml")).unwrap();
+            config.testbenches.into_iter().find(|tb| tb.display_name() == name).unwrap()
+        };
+        let mut settings = find(TESTBENCHES);
+        change(&mut settings);
+        let text = apply(TESTBENCHES, |document| update_testbench_in(document, &settings)).unwrap();
+        assert_eq!(find(&text), settings, "reads back as it was set:\n{text}");
+        (settings, text)
+    }
+
+    #[test]
+    fn unchanged_settings_leave_the_file_alone() {
+        assert_eq!(change_settings("a_tb", |_| {}).1, TESTBENCHES);
+        assert_eq!(change_settings("slow", |_| {}).1, TESTBENCHES);
+    }
+
+    #[test]
+    fn changing_settings_keeps_comments_and_other_testbenches() {
+        let (_, text) = change_settings("a_tb", |tb| {
+            tb.stop_time = studio_core::SimTime::parse("2 ms");
+            tb.generics.insert("WIDTH".to_string(), "16".to_string());
+            tb.generics.insert("FAST".to_string(), "true".to_string());
+            tb.generics.remove("NAME");
+            tb.waves = false;
+        });
+        assert!(text.contains("stop_time = \"2 ms\"   # plenty"), "{text}");
+        assert!(text.contains("WIDTH = 16"), "{text}");
+        assert!(text.contains("# small") && text.contains("# The quick one"), "{text}");
+        assert!(text.contains("waves = false"), "{text}");
+        assert!(text.contains("WIDTH = 64 # big"), "the other testbench is untouched:\n{text}");
+
+        let (_, text) = change_settings("slow", |tb| {
+            tb.generics.insert("WIDTH".to_string(), "007".to_string());
+            tb.run_args = vec!["--trace".to_string(), "a b".to_string()];
+        });
+        assert!(text.contains("WIDTH = \"007\" # big"), "{text}");
+        assert!(text.contains("WIDTH = 8"), "{text}");
+    }
+
+    #[test]
+    fn settings_that_are_cleared_disappear() {
+        let (_, text) = change_settings("a_tb", |tb| {
+            tb.stop_time = None;
+            tb.generics.clear();
+        });
+        assert!(!text.contains("stop_time") && !text.contains("NAME"), "{text}");
+        let (_, text) = change_settings("slow", |tb| {
+            tb.run_args.clear();
+            tb.generics.clear();
+        });
+        assert!(!text.contains("run_args") && !text.contains("testbench.generics"), "{text}");
+
+        let unknown = TestbenchConfig::new("gone_tb");
+        let error = apply(TESTBENCHES, |document| update_testbench_in(document, &unknown)).unwrap_err();
+        assert!(error.contains("gone_tb"), "{error}");
     }
 
     #[test]
