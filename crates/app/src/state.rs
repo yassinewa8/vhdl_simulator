@@ -94,11 +94,30 @@ impl AppState {
             waker: Arc::new(|| {}),
         };
         state.refresh_installed();
-        if let Err(message) = &state.nvc {
-            let message = format!("nvc not found: {message}");
-            state.session.note(&message, LogStyle::Error);
-        }
+        // Why it's missing is shown in the window (see `StudioApp::nvc_banner`).
         state
+    }
+
+    /// Uses the nvc at `program` from now on, if it can be used. If not,
+    /// says why in Output, keeps the nvc there was, and returns false.
+    pub fn use_nvc(&mut self, program: &Path) -> bool {
+        match locate_nvc(Some(program)) {
+            Ok(install) => {
+                self.nvc = Ok(install);
+                self.refresh_plan();
+                true
+            }
+            Err(error) => {
+                self.session.note(&format!("Can't use {}: {error}", program.display()), LogStyle::Error);
+                self.show_messages(MessageTab::Output);
+                false
+            }
+        }
+    }
+
+    /// Whether a build or run can start now.
+    pub fn can_build(&self) -> bool {
+        self.open.is_some() && self.nvc.is_ok() && !self.is_busy()
     }
 
     /// Sets how background work asks the window to redraw (the window
@@ -112,7 +131,6 @@ impl AppState {
         move || waker()
     }
 
-    /// Opens a waveform file in the Waves tab.
     /// Opens a waveform file in the Waves tab. Its layout is kept next to
     /// it, as `<file>.layout.toml`.
     pub fn open_waveform(&mut self, path: &Path) {
@@ -861,5 +879,16 @@ mod tests {
         assert!(state.session.error_count() >= 1);
         state.select_problem(0);
         assert_eq!(state.selected_file.as_deref(), Some(Path::new("src/b_adder.vhd")));
+    }
+
+    #[test]
+    fn a_wrong_nvc_program_is_reported_and_not_used() {
+        let mut state = AppState::new(RecentProjects::default());
+        let before = state.nvc.clone();
+        assert!(!state.use_nvc(Path::new("no/such/nvc")));
+        assert_eq!(state.nvc.is_ok(), before.is_ok());
+        assert_eq!(state.session.log.last().unwrap().style, LogStyle::Error);
+        assert_eq!(state.messages, MessageTab::Output);
+        assert!(!state.can_build(), "nothing to build without a project");
     }
 }

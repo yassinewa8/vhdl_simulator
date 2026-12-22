@@ -11,6 +11,7 @@ use eframe::egui::{
 use project::{TokenKind, highlight};
 
 use crate::editor::{find_next, line_range};
+use crate::icons::{TabAction, tab};
 use crate::state::{AppState, MainTab};
 
 /// Something waiting for the user to answer "save your changes?".
@@ -42,12 +43,10 @@ pub fn tab_buttons(ui: &mut egui::Ui, state: &mut AppState, close_request: &mut 
     for (index, file) in state.editors.files.iter().enumerate() {
         let selected = state.tab == MainTab::Source && state.editors.active == index;
         let title = if file.is_modified() { format!("{} •", file.title()) } else { file.title() };
-        let button = ui.selectable_label(selected, title).on_hover_text(file.path.display().to_string());
-        if button.clicked() {
-            show = Some(index);
-        }
-        if button.middle_clicked() || ui.small_button("×").on_hover_text("Close").clicked() {
-            close = Some(index);
+        match tab(ui, &title, &file.path.display().to_string(), selected, true) {
+            Some(TabAction::Show) => show = Some(index),
+            Some(TabAction::Close) => close = Some(index),
+            None => {}
         }
     }
     if let Some(index) = show {

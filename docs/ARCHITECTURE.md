@@ -95,8 +95,8 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 | `examples/bench.rs` | Timing program (`cargo run --release -p wave --example bench`). |
 
 ### app (`crates/app`) — the GUI
-Pattern: **logic in egui-free modules (tested), drawing in `ui.rs` /
-`wave_ui.rs`.** Background work never blocks the window.
+Pattern: **logic in egui-free modules (tested), drawing in `ui.rs`,
+`sidebar.rs`, `messages.rs`, `wave_ui.rs` and `editor_ui.rs`.** Background work never blocks the window.
 
 | File | Holds |
 |---|---|
@@ -105,7 +105,12 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs` /
 | `worker.rs` | `Job` (Build / Run / Install) on a thread; `WorkerMessage`s through a channel; `JobOutcome` (incl. `wave_file`). |
 | `session.rs` | Output log, Problems list, progress line (from worker messages). |
 | `recent.rs` | Recent projects list (saved via eframe storage). |
-| `ui.rs` | Main window: menus, toolbar, project file tree, Output/Problems/Waves tabs. |
+| `ui.rs` | The window's frame (`StudioApp`): toolbar, tabs, status bar, "nvc not found" banner, and where each panel goes. |
+| `menus.rs` | The menu behind the menu button (project, waveform, add files). |
+| `sidebar.rs` | The icon strip and the views it switches between: Files, Design, Signals, Tests, Libraries. |
+| `messages.rs` | The bottom panel: Output and Problems. |
+| `theme.rs` | Fonts, sizes and colours of the dark and light themes (a test checks text contrast). |
+| `icons.rs` | Line icons drawn on a 16 x 16 grid; toolbar buttons, sidebar buttons and tabs. |
 | `editor.rs` | `Editors` / `OpenFile`: source files in tabs; modified?, save (keeps CRLF), non-UTF-8 → read-only, reload or warn when changed on disk, `find_next`. |
 | `editor_ui.rs` | Draws file tabs and the editor (line numbers, highlighting via `project::highlight` in egui's `FrameCache`, find bar, Ctrl+S/Ctrl+F/F3) and the "save changes?" dialog for tabs and window close. |
 | `wave_state.rs` | `WaveState`: open waveform, `list` of rows, selection, cursors, timeline, navigation (`step_edge`, `find_value`), tree search, layout autosave/reload/file watching. |
@@ -117,7 +122,7 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs` /
 | `row_layout.rs` | Row positions when rows differ in height (`index_at`, `position_at` for dragging). Every wave-view row calculation goes through it. |
 | `png_export.rs` | `save_png`: RGBA pixels to a PNG file (for Save image...). |
 | `analog.rs` | Value -> number (unsigned/two's complement/real) and number -> height (`Scale`) for the analog display. |
-| `wave_ui.rs` | Draws the Waves tab: tree + search, names/values columns, ruler, waves (per-pixel summary), cursors, menus, all mouse/keyboard handling. |
+| `wave_ui.rs` | Draws the Waves tab: names/values columns, ruler, waves (per-pixel summary), cursors, menus, all mouse/keyboard handling. Also the signal tree + search (`signals_panel`, in the sidebar) and the cursor times (`cursor_bar`, in the status bar). |
 
 ### cli (`crates/cli`)
 `cli run <files> --top tb`, `cli build [project] [--run tb] [--dry-run] [--force]`,

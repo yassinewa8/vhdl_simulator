@@ -1,12 +1,10 @@
-//! Drawing the Waves tab: the signal tree, the names column, the time
-//! ruler and the waves themselves.
+//! Drawing the Waves tab: the names column, the time ruler and the waves
+//! themselves; and the signal tree shown in the sidebar.
 //!
 //! The wave area is painted by hand (lines and shapes), one row per
 //! signal, and only for the rows and times on screen. For each row it asks
 //! the wave crate for a per-pixel summary, so drawing costs the same
 //! whether a signal has ten changes or ten million.
-
-use std::time::Instant;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use studio_core::{Radix, SimTime, Value, format_value};
@@ -16,7 +14,7 @@ use crate::analog::Scale;
 use crate::cursors::{CursorLine, Cursors, frequency_text, line_to_grab, snap};
 use crate::row_layout::RowLayout;
 use crate::session::LogStyle;
-use crate::state::{AppState, MessageTab};
+use crate::state::{AppState, MainTab, MessageTab};
 use crate::timeline::Timeline;
 use crate::wave_list::{Drop, RowKind, RowRef};
 use crate::wave_state::{DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
@@ -32,9 +30,6 @@ const VALUES_WIDTH: f32 = 110.0;
 const SNAP_PIXELS: f32 = 6.0;
 /// Pressing this close (in pixels) to a cursor or marker grabs it.
 const GRAB_PIXELS: f32 = 5.0;
-/// Cursor colours: the main cursor bright yellow, the second one cyan.
-const PRIMARY_CURSOR: Color32 = Color32::from_rgb(0xff, 0xd7, 0x40);
-const SECONDARY_CURSOR: Color32 = Color32::from_rgb(0x40, 0xc8, 0xe0);
 const RULER_HEIGHT: f32 = 24.0;
 const ROW_HEIGHT: f32 = 24.0;
 /// An analog row is three digital rows tall.
@@ -50,7 +45,6 @@ const PAN_PER_SCROLL_PIXEL: f32 = 1.0;
 
 /// Draws the Waves tab.
 pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
-    let started = Instant::now();
     let wake = waker(ui.ctx());
 
     toolbar(ui, &mut state.waves);
@@ -61,49 +55,53 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let mut to_add: Vec<SignalId> = Vec::new();
-    egui::Panel::left("wave_signal_tree")
-        .resizable(true)
-        .default_size(220.0)
-        .show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut state.waves.tree_filter)
-                    .hint_text("Search signals")
-                    .desired_width(f32::INFINITY),
-            );
-            if state.waves.tree_filter.trim().is_empty() {
-                if let Some(wave) = &state.waves.wave {
-                    signal_tree(ui, wave, &mut state.waves.tree_selection, &mut to_add);
-                }
-            } else {
-                let matches = state.waves.filtered_signals().to_vec();
-                if let Some(wave) = &state.waves.wave {
-                    search_results(ui, wave, &matches, &mut state.waves.tree_selection, &mut to_add);
-                }
-            }
-        });
-    egui::Panel::bottom("wave_cursor_bar").show(ui, |ui| cursor_bar(ui, &mut state.waves));
-    let dropped = wave_canvas(ui, &mut state.waves);
+    let to_add = wave_canvas(ui, &mut state.waves);
     save_picture(ui, state);
-    to_add.extend(dropped);
     if !to_add.is_empty() {
         state.waves.add(&to_add, wake);
     }
     if let Some(path) = state.waves.go_to_declaration.take() {
         state.go_to_declaration(&path);
     }
+}
 
-    // Debug overlay: how long this tab took to build, for the plan's
-    // "stays smooth" rule. Drawn last so it sits on top.
-    let elapsed = started.elapsed();
-    let corner = ui.max_rect().right_bottom() - Vec2::new(8.0, 6.0);
-    ui.painter().text(
-        corner,
-        Align2::RIGHT_BOTTOM,
-        format!("draw {:.1} ms", elapsed.as_secs_f64() * 1000.0),
-        FontId::monospace(11.0),
-        ui.visuals().weak_text_color(),
+/// The Signals view of the sidebar: a search box over the signal tree.
+pub fn signals_panel(ui: &mut egui::Ui, state: &mut AppState) {
+    if state.waves.wave.is_none() {
+        ui.weak("Run a testbench or open a waveform to see its signals.");
+        return;
+    }
+    let mut to_add: Vec<SignalId> = Vec::new();
+    ui.add(
+        egui::TextEdit::singleline(&mut state.waves.tree_filter)
+            .hint_text("Search signals")
+            .desired_width(f32::INFINITY),
     );
+    if state.waves.tree_filter.trim().is_empty() {
+        if let Some(wave) = &state.waves.wave {
+            signal_tree(ui, wave, &mut state.waves.tree_selection, &mut to_add);
+        }
+    } else {
+        let matches = state.waves.filtered_signals().to_vec();
+        if let Some(wave) = &state.waves.wave {
+            search_results(ui, wave, &matches, &mut state.waves.tree_selection, &mut to_add);
+        }
+    }
+    if !to_add.is_empty() {
+        state.waves.add(&to_add, waker(ui.ctx()));
+        // Added while a source file was showing: show where it went.
+        state.tab = MainTab::Waves;
+    }
+}
+
+/// The main cursor: yellow, darker on a light background.
+fn primary_cursor(visuals: &egui::Visuals) -> Color32 {
+    if visuals.dark_mode { Color32::from_rgb(0xff, 0xd7, 0x40) } else { Color32::from_rgb(0x8a, 0x65, 0x00) }
+}
+
+/// The second cursor: cyan, darker on a light background.
+fn secondary_cursor(visuals: &egui::Visuals) -> Color32 {
+    if visuals.dark_mode { Color32::from_rgb(0x40, 0xc8, 0xe0) } else { Color32::from_rgb(0x00, 0x74, 0x8c) }
 }
 
 /// Where the wave canvas's position is kept between frames.
@@ -278,7 +276,7 @@ fn empty_message(ui: &mut egui::Ui, waves: &WaveState) {
     if let Some(error) = &waves.error {
         ui.colored_label(ui.visuals().error_fg_color, error);
     } else if !waves.is_opening() {
-        ui.label("Run a testbench to see its waveform here, or use File > Open waveform… (or drop a .fst/.vcd file on the window).");
+        ui.label("Run a testbench to see its waveform here, or open one from the menu at the top left (or drop a .fst/.vcd file on the window).");
     }
 }
 
@@ -515,7 +513,7 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
         painter.text(
             Pos2::new(columns.waves.center().x, rows_top + 30.0),
             Align2::CENTER_TOP,
-            "Double-click a signal in the tree, or drag it here",
+            "Double-click a signal in the Signals list, or drag it here",
             FontId::proportional(14.0),
             visuals.weak_text_color(),
         );
@@ -585,7 +583,7 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     draw_cursors(&painter, &visuals, &waves.cursors, &waves.timeline, columns.waves);
     if let Some((time, row)) = waves.hover_snap {
         let top = rows_top + layout.top(row) - waves.row_scroll;
-        draw_snap_hint(&painter, columns.waves.left() + waves.timeline.x_of(time), top, layout.height(row));
+        draw_snap_hint(&painter, &visuals, columns.waves.left() + waves.timeline.x_of(time), top, layout.height(row));
     }
 
     // Signals dragged from the tree and dropped here.
@@ -608,8 +606,8 @@ fn draw_cursor_value(painter: &egui::Painter, palette: &Palette, value: &Value, 
 
 /// Where a click would snap to: a short line through the row with a dot
 /// on the edge, in the cursor's colour but fainter.
-fn draw_snap_hint(painter: &egui::Painter, x: f32, row_top: f32, row_height: f32) {
-    let colour = PRIMARY_CURSOR.gamma_multiply(0.7);
+fn draw_snap_hint(painter: &egui::Painter, visuals: &egui::Visuals, x: f32, row_top: f32, row_height: f32) {
+    let colour = primary_cursor(visuals).gamma_multiply(0.7);
     painter.line_segment([Pos2::new(x, row_top), Pos2::new(x, row_top + row_height)], Stroke::new(1.0, colour));
     painter.circle_filled(Pos2::new(x, row_top + row_height / 2.0), 3.0, colour);
 }
@@ -640,26 +638,26 @@ fn draw_cursors(painter: &egui::Painter, visuals: &egui::Visuals, cursors: &Curs
         }
     }
     if let Some(time) = cursors.secondary {
-        line(time, Stroke::new(1.0, SECONDARY_CURSOR), true);
+        line(time, Stroke::new(1.0, secondary_cursor(visuals)), true);
     }
     if let Some(time) = cursors.primary {
-        line(time, Stroke::new(1.5, PRIMARY_CURSOR), false);
+        line(time, Stroke::new(1.5, primary_cursor(visuals)), false);
     }
 }
 
-/// The bar under the waves: cursor times, the gap between them, markers.
-fn cursor_bar(ui: &mut egui::Ui, waves: &mut WaveState) {
+/// The waves' part of the status bar: cursor times, the gap between them, markers.
+pub fn cursor_bar(ui: &mut egui::Ui, waves: &mut WaveState) {
     // A copy of the (small) timeline, so the bar can still change `waves`.
     let timeline = waves.timeline;
     let time_text = move |time: SimTime| timeline.format_time(time.femtoseconds as f64, TICK_SPACING);
     ui.horizontal(|ui| {
         match waves.cursors.primary {
-            Some(time) => ui.label(RichText::new(format!("Cursor {}", time_text(time))).color(PRIMARY_CURSOR)),
+            Some(time) => ui.label(RichText::new(format!("Cursor {}", time_text(time))).color(primary_cursor(ui.visuals()))),
             None => ui.weak("Click the waves to place a cursor (Shift+click for a second one)"),
         };
         if let Some(time) = waves.cursors.secondary {
             ui.separator();
-            ui.label(RichText::new(format!("Cursor 2 {}", time_text(time))).color(SECONDARY_CURSOR));
+            ui.label(RichText::new(format!("Cursor 2 {}", time_text(time))).color(secondary_cursor(ui.visuals())));
         }
         if let Some(delta) = waves.cursors.delta() {
             ui.separator();

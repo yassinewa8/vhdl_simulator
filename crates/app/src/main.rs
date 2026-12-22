@@ -5,18 +5,24 @@
 //! - `worker`: runs builds, simulations and installs on a background thread
 //! - `session`: the output log, Problems list and progress line
 //! - `recent`: the recent projects list
-//! - `ui`: drawing the window with egui
+//! - `ui`: the window's frame; `menus`, `sidebar` and `messages` draw its parts
+//! - `theme`, `icons`: colours, fonts, and the icon buttons and tabs
 
 mod analog;
 mod cursors;
 mod editor;
 mod editor_ui;
+mod icons;
 mod layout;
+mod menus;
+mod messages;
 mod png_export;
 mod recent;
 mod row_layout;
 mod session;
+mod sidebar;
 mod state;
+mod theme;
 mod timeline;
 mod wave_list;
 mod wave_state;
@@ -36,7 +42,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(window_title())
-            .with_inner_size([1200.0, 800.0]),
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([800.0, 500.0]),
         ..Default::default()
     };
 

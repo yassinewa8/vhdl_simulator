@@ -226,3 +226,17 @@ Append new decisions at the bottom: date, what was decided, and why.
   (names, values, ruler, waves) as a PNG: a window screenshot cut to the
   wave canvas, written with the `png` crate (MIT OR Apache-2.0, already
   used by eframe).
+- **2026-12-22: The GUI is rebuilt on the existing engine, on branch
+  `new-gui`**, following the clickable mockup in `mockup/index.html` that
+  the user approved. A full rewrite was considered and rejected: the
+  rough edges were nearly all in the drawing code. Steps: (1) window
+  frame: theme, icons, one toolbar, switching sidebar (done); (2) waves:
+  icon toolbar, resizable columns, undo/redo, editing several signals at
+  once, shortcuts that don't fire while typing, plain wheel scrolls the
+  signals (Ctrl zooms, Shift moves in time); (3) workflow: click an error
+  to open its line, click a message to go to its time, testbench settings,
+  Run all with results. Groups, dividers, markers, analog, bus bits and
+  dragging all stay.
+- **2026-12-22: The app uses the system's own fonts on Windows** (Segoe UI
+  and Consolas, read from the Windows folder, not shipped), with egui's
+  built-in fonts behind them for missing symbols and on other systems.

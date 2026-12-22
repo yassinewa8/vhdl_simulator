@@ -61,7 +61,7 @@ command line and output look like is recorded in `docs/nvc-cli-notes.md`.
 - Interactive debugging via a plugin loaded into the NVC process (VHPI) is a
   licensing grey area. Don't build it without the user's explicit go-ahead.
 
-## Status and next steps (updated 2026-12-16)
+## Status and next steps (updated 2026-12-22)
 
 The full decision log is in `docs/PLAN.md` ("Decisions"); the code map,
 testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
@@ -107,6 +107,14 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
   Phase 7 plan. The user deferred it; don't start without asking.
 - Highlighting and go-to-declaration read the source text (our scanner),
   not a full VHDL parser.
+
+### GUI rebuild in progress (branch `new-gui`)
+
+The window is being rebuilt to match `mockup/index.html`; see the last
+decisions in `docs/PLAN.md` for the steps. Step 1 (window frame) is done;
+next is step 2 (waves), then step 3 (workflow), which covers items 1 to 4
+below. "Left panel", "Libraries menu" and "Hierarchy" above are now the
+sidebar's Files, Libraries and Design views.
 
 ### Next steps (the user picks; suggested order)
 

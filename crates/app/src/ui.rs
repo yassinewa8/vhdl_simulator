@@ -1,5 +1,8 @@
-//! Drawing the window. All decisions live in `state.rs`; this file only
-//! lays out widgets and calls `AppState` methods when they're clicked.
+//! The window's frame: toolbar, sidebar, tabs, bottom panel and status
+//! bar. The parts are drawn in `menus.rs`, `sidebar.rs`, `messages.rs`,
+//! `wave_ui.rs` and `editor_ui.rs`. All decisions live in `state.rs`;
+//! drawing code only lays out widgets and calls `AppState` methods when
+//! they're clicked.
 //!
 //! egui is "immediate mode": the whole window is redrawn from the current
 //! state every frame, a bit like a combinational block re-evaluating its
@@ -9,24 +12,24 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, RichText};
-use project::{HierarchyNode, PlannedFile, design_hierarchy};
+use eframe::egui::{self, Frame, Margin, RichText};
 
 use crate::editor_ui::{CloseRequest, FindBar};
+use crate::icons::{Icon, IconButton, TabAction, tab};
 use crate::recent::RecentProjects;
-use crate::session::{LogStyle, Problem};
-use crate::state::{AppState, MainTab, MessageTab, files_by_library, same_file};
+use crate::sidebar::{Sidebar, SidebarView};
+use crate::state::{AppState, MainTab};
+use crate::theme;
 use crate::worker::Job;
 
 /// Key under which the recent projects list is saved between runs.
 const RECENT_PROJECTS_KEY: &str = "recent_projects";
-
-/// Packages offered in the Libraries menu. nvc can install more (see
-/// `cli install`); these are the common verification libraries.
-const LIBRARY_PACKAGES: [(&str, &str); 2] = [("osvvm", "OSVVM"), ("uvvm", "UVVM")];
+/// Key for the nvc program the user pointed us at, if they did.
+const NVC_PROGRAM_KEY: &str = "nvc_program";
+const NVC_DOWNLOAD_PAGE: &str = "https://github.com/nickg/nvc/releases";
 
 pub struct StudioApp {
-    state: AppState,
+    pub state: AppState,
     /// Last title sent to the window, so it's only updated on change.
     title: String,
     /// A tab or the window waiting for "save your changes?".
@@ -34,17 +37,11 @@ pub struct StudioApp {
     /// The user answered that question for the window: let it close.
     allow_close: bool,
     find: FindBar,
-    /// What the left panel shows.
-    file_view: FileView,
-}
-
-/// The left panel's two views of the project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileView {
-    /// Files grouped by library, in compile order.
-    Files,
-    /// Each testbench with the entities it instantiates below it.
-    Hierarchy,
+    pub sidebar: Sidebar,
+    /// A waveform was open last frame (see `offer_signals`).
+    had_waveform: bool,
+    /// nvc chosen with "Locate nvc…", remembered between runs.
+    nvc_program: Option<PathBuf>,
 }
 
 impl StudioApp {
@@ -58,6 +55,13 @@ impl StudioApp {
         // Drop projects that have been deleted or moved since last time.
         saved.retain(|path| path.is_file());
         let mut state = AppState::new(RecentProjects::from_paths(saved));
+        let nvc_program: Option<PathBuf> =
+            creation_context.storage.and_then(|storage| eframe::get_value(storage, NVC_PROGRAM_KEY).flatten());
+        if let Some(program) = &nvc_program {
+            // If it has gone, the nvc found the usual way (if any) stays.
+            state.use_nvc(program);
+        }
+        theme::apply(&creation_context.egui_ctx);
         // Background work asks egui to redraw when it has news.
         let ctx = creation_context.egui_ctx.clone();
         state.set_waker(move || ctx.request_repaint());
@@ -82,11 +86,11 @@ impl StudioApp {
             close_request: None,
             allow_close: false,
             find: FindBar::default(),
-            file_view: FileView::Files,
+            sidebar: Sidebar::new(),
+            had_waveform: false,
+            nvc_program,
         }
     }
-
-
 
     /// Opens a waveform file dropped onto the window.
     fn open_dropped_waveforms(&mut self, ctx: &egui::Context) {
@@ -107,223 +111,51 @@ impl StudioApp {
         }
     }
 
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| self.file_menu(ui));
-            ui.menu_button("Project", |ui| self.project_menu(ui));
-            ui.menu_button("Libraries", |ui| self.libraries_menu(ui));
-        });
-    }
-
-    fn file_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button("New project…").on_hover_text("Choose a folder of VHDL files").clicked()
-            && let Some(folder) = rfd::FileDialog::new().set_title("Folder for the new project").pick_folder()
-        {
-            ui.close();
-            self.state.new_project(&folder);
-        }
-        if ui.button("Open project…").clicked()
-            && let Some(file) = rfd::FileDialog::new()
-                .set_title("Open project")
-                .add_filter("Project file", &["toml"])
-                .pick_file()
-        {
-            ui.close();
-            self.state.open_project(&file);
-        }
-        if ui
-            .button("Open waveform…")
-            .on_hover_text("An FST, VCD or GHW file, e.g. from OSVVM or another simulator")
-            .clicked()
-            && let Some(file) = rfd::FileDialog::new()
-                .set_title("Open waveform")
-                .add_filter("Waveform", wave::SUPPORTED_EXTENSIONS)
-                .pick_file()
-        {
-            ui.close();
-            self.state.open_waveform(&file);
-        }
-        ui.menu_button("Recent projects", |ui| {
-            if self.state.recent.paths().is_empty() {
-                ui.label("(none yet)");
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            let menu = ui.add(IconButton::new(Icon::Menu, "Menu").icon_only()).on_hover_text("Projects, waveforms and files");
+            egui::Popup::menu(&menu).show(|ui| self.main_menu(ui));
+            if let Some(open) = &self.state.open {
+                ui.strong(&open.project.config.project.name).on_hover_text(open.project.root.display().to_string());
             }
-            for path in self.state.recent.paths().to_vec() {
-                if ui.button(path.display().to_string()).clicked() {
-                    ui.close();
-                    self.state.open_project(&path);
-                }
+            ui.separator();
+            self.testbench_picker(ui);
+            self.run_or_stop_button(ui);
+            let build = ui.add_enabled(self.state.can_build(), IconButton::new(Icon::Build, "Build"));
+            if build.on_hover_text("Compile what changed, in dependency order").clicked() {
+                self.state.start_job(Job::Build { force: false });
             }
-        });
-        if ui.add_enabled(self.state.open.is_some(), egui::Button::new("Close project")).clicked() {
-            ui.close();
-            self.state.close_project();
-        }
-        ui.separator();
-        if ui.button("Quit").clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
-    fn project_menu(&mut self, ui: &mut egui::Ui) {
-        let can_build = self.state.open.is_some() && !self.state.is_busy();
-        if ui.add_enabled(can_build, egui::Button::new("Build")).clicked() {
-            ui.close();
-            self.state.start_job(Job::Build { force: false });
-        }
-        if ui
-            .add_enabled(can_build, egui::Button::new("Rebuild all"))
-            .on_hover_text("Compile every file, ignoring what was compiled before")
-            .clicked()
-        {
-            ui.close();
-            self.state.start_job(Job::Build { force: true });
-        }
-        if ui.add_enabled(self.state.open.is_some(), egui::Button::new("Reload project file")).clicked() {
-            ui.close();
-            self.state.refresh_plan();
-        }
-        ui.separator();
-        let libraries: Vec<String> = match &self.state.open {
-            Some(open) => open.project.config.libraries.iter().map(|library| library.name.clone()).collect(),
-            None => Vec::new(),
-        };
-        ui.add_enabled_ui(!libraries.is_empty() && !self.state.is_busy(), |ui| {
-            ui.menu_button("Add files to library", |ui| {
-                for library in &libraries {
-                    if ui.button(library).clicked() {
-                        ui.close();
-                        self.add_files_to(library);
-                    }
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let theme = ui.add(IconButton::new(Icon::Theme, "Theme").icon_only());
+                if theme.on_hover_text("Switch between dark and light").clicked() {
+                    theme::toggle(ui.ctx());
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| self.status(ui));
             });
         });
     }
 
-    /// Asks for VHDL files and adds them to `library`.
-    fn add_files_to(&mut self, library: &str) {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title(format!("Add files to library {library}"))
-            .add_filter("VHDL", &["vhd", "vhdl"])
-            .add_filter("All files", &["*"]);
-        if let Some(open) = &self.state.open {
-            dialog = dialog.set_directory(&open.project.root);
-        }
-        if let Some(files) = dialog.pick_files() {
-            self.state.add_files(library, &files);
-        }
-    }
-
-    fn libraries_menu(&mut self, ui: &mut egui::Ui) {
-        for (package, label) in LIBRARY_PACKAGES {
-            let button = egui::Button::new(format!("Install {label}"));
-            if ui
-                .add_enabled(!self.state.is_busy(), button)
-                .on_hover_text("Downloads and compiles it into ~/.nvc/lib (can take a minute)")
-                .clicked()
-            {
-                ui.close();
-                self.state.start_job(Job::Install {
-                    package: package.to_string(),
-                    quartus_root: None,
-                });
-            }
-        }
-        ui.separator();
-        self.quartus_items(ui);
-        ui.separator();
-        ui.menu_button(format!("Installed ({})", self.state.installed.len()), |ui| {
-            if self.state.installed.is_empty() {
-                ui.label("Nothing installed yet");
-            }
-            for library in &self.state.installed {
-                ui.label(library);
-            }
-        });
-    }
-
-    /// Intel/Altera Quartus vendor libraries. Nothing is downloaded: nvc's
-    /// script compiles the simulation sources of an installed Quartus, so
-    /// we need its folder, found automatically or chosen by the user.
-    fn quartus_items(&mut self, ui: &mut egui::Ui) {
-        let idle = !self.state.is_busy();
-        let mut clicked = false;
-        let mut chosen = None;
-        if ui
-            .add_enabled(idle, egui::Button::new("Install Intel Quartus libraries"))
-            .on_hover_text(
-                "Compiles altera_mf, lpm, cyclonev etc. from your Quartus installation into ~/.nvc/lib. \
-                 Quartus is found by itself, or you're asked for its folder. Takes several minutes.",
-            )
-            .clicked()
-        {
-            ui.close();
-            clicked = true;
-            chosen = nvc::find_quartus().or_else(pick_quartus_folder);
-        }
-        if ui
-            .add_enabled(idle, egui::Button::new("Install Quartus libraries from folder…"))
-            .on_hover_text("The same, choosing which Quartus installation to use")
-            .clicked()
-        {
-            ui.close();
-            clicked = true;
-            chosen = pick_quartus_folder();
-        }
-        match chosen {
-            Some(quartus_root) => self.state.start_job(Job::Install {
-                package: "quartus".to_string(),
-                quartus_root: Some(quartus_root),
-            }),
-            // No Quartus found and the folder picker was closed: say so,
-            // rather than leaving the click looking like it did nothing.
-            None if clicked => {
-                let message = nvc::InstallError::NoQuartus { given: None }.to_string();
-                self.state.session.note(&format!("Quartus libraries not installed: {message}"), LogStyle::Warning);
-                self.state.show_messages(MessageTab::Output);
-            }
-            None => {}
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            self.testbench_picker(ui);
-
-            let busy = self.state.is_busy();
-            let has_project = self.state.open.is_some();
-            if ui
-                .add_enabled(has_project && !busy, egui::Button::new("Build"))
-                .on_hover_text("Compile what changed, in dependency order")
-                .clicked()
-            {
-                self.state.start_job(Job::Build { force: false });
-            }
-            let testbench = self.state.selected_testbench().cloned();
-            if ui
-                .add_enabled(testbench.is_some() && !busy, egui::Button::new("▶ Run"))
-                .on_hover_text("Build, then elaborate and run the testbench")
-                .clicked()
-                && let Some(testbench) = testbench
-            {
-                self.state.start_job(Job::Run { testbench });
-            }
-            let stopping = self.state.job.as_ref().is_some_and(|job| job.is_stopping());
-            let stop_hint = match &self.state.job {
-                Some(job) => format!("Stop: {}", job.description),
-                None => "Nothing running".to_string(),
-            };
-            if ui
-                .add_enabled(busy && !stopping, egui::Button::new("■ Stop"))
-                .on_hover_text(stop_hint)
-                .on_disabled_hover_text("Nothing running")
-                .clicked()
-            {
+    /// Run; while a job is running the same place holds Stop.
+    fn run_or_stop_button(&mut self, ui: &mut egui::Ui) {
+        if let Some(job) = &self.state.job {
+            let hint = format!("Stop: {}", job.description);
+            let button = IconButton::new(Icon::Stop, "Stop").primary();
+            if ui.add_enabled(!job.is_stopping(), button).on_hover_text(hint).clicked() {
                 self.state.stop_job();
             }
-
-            ui.separator();
-            self.status(ui);
-        });
+            return;
+        }
+        let testbench = self.state.selected_testbench().cloned();
+        let enabled = testbench.is_some() && self.state.can_build();
+        if ui
+            .add_enabled(enabled, IconButton::new(Icon::Run, "Run").primary())
+            .on_hover_text("Build, then elaborate and run the testbench")
+            .clicked()
+            && let Some(testbench) = testbench
+        {
+            self.state.start_job(Job::Run { testbench });
+        }
     }
 
     fn testbench_picker(&mut self, ui: &mut egui::Ui) {
@@ -360,10 +192,10 @@ impl StudioApp {
         let session = &self.state.session;
         if let Some(progress) = &session.progress {
             ui.spinner();
-            ui.label(progress);
+            ui.add(egui::Label::new(progress).truncate());
         } else if let Some(outcome) = &session.last_outcome {
             let colour = if outcome.succeeded {
-                success_colour(ui)
+                theme::success(ui.visuals())
             } else if outcome.cancelled {
                 ui.visuals().warn_fg_color
             } else {
@@ -373,266 +205,70 @@ impl StudioApp {
         }
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| match &self.state.nvc {
-            Ok(install) => {
-                ui.weak(format!("nvc {}", install.version))
-                    .on_hover_text(install.program.display().to_string());
+    /// Shown under the toolbar while there's no usable nvc.
+    fn nvc_banner(&mut self, ui: &mut egui::Ui) {
+        let Err(message) = &self.state.nvc else { return };
+        let message = message.clone();
+        ui.horizontal_centered(|ui| {
+            let warning = RichText::new("nvc isn't installed, or couldn't be used").color(ui.visuals().warn_fg_color).strong();
+            ui.label(warning).on_hover_text(message);
+            ui.weak("You can still edit files and open waveforms.");
+            if ui.button("Locate nvc…").on_hover_text("Choose the nvc program on this computer").clicked()
+                && let Some(program) = rfd::FileDialog::new().set_title("Choose the nvc program").pick_file()
+                && self.state.use_nvc(&program)
+            {
+                self.nvc_program = Some(program);
             }
-            Err(message) => {
-                ui.colored_label(ui.visuals().error_fg_color, "nvc not found")
-                    .on_hover_text(message);
+            if ui.button("Download page").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(NVC_DOWNLOAD_PAGE));
             }
         });
     }
 
-    fn file_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(open) = &self.state.open else {
-            ui.weak("No project open");
-            return;
-        };
-        ui.heading(&open.project.config.project.name);
-        ui.weak(open.project.root.display().to_string());
-        ui.separator();
-
-        let plan = match &open.plan {
-            Ok(plan) => plan,
-            Err(message) => {
-                ui.colored_label(ui.visuals().error_fg_color, message);
-                return;
-            }
-        };
-        let stale = plan.compile_count();
-        if stale > 0 {
-            ui.weak(format!("• {stale} file(s) need compiling"));
-        }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.file_view, FileView::Files, "Files")
-                .on_hover_text("Files by library, in compile order");
-            ui.selectable_value(&mut self.file_view, FileView::Hierarchy, "Hierarchy")
-                .on_hover_text("Each testbench, and the entities it instantiates below it");
-        });
-
-        if self.file_view == FileView::Hierarchy {
-            let trees: Vec<HierarchyNode> = self
-                .state
-                .runnable_testbenches()
-                .into_iter()
-                .filter_map(|index| design_hierarchy(plan, &open.project.config.testbenches[index].top))
-                .collect();
-            let mut picked = PickedFile::default();
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if trees.is_empty() {
-                    ui.weak("No testbenches. Entities named *_tb or tb_* become testbenches when their file is added.");
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
+            match &self.state.nvc {
+                Ok(install) => {
+                    ui.weak(format!("nvc {}", install.version)).on_hover_text(install.program.display().to_string());
                 }
-                for tree in &trees {
-                    hierarchy_node(ui, tree, egui::Id::new("hierarchy"), self.state.selected_file.as_deref(), &mut picked);
+                Err(message) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, "nvc not found").on_hover_text(message);
                 }
-            });
-            if picked.clicked.is_some() {
-                self.state.selected_file = picked.clicked;
             }
-            if let Some(path) = picked.double_clicked {
-                self.state.open_source(&path);
-            }
-            if let Some(top) = picked.run {
-                self.state.run_testbench_named(&top);
-            }
-            return;
-        }
-
-        let busy = self.state.is_busy();
-        let mut clicked: Option<PathBuf> = None;
-        let mut double_clicked: Option<PathBuf> = None;
-        let mut remove: Option<(String, PathBuf)> = None;
-        let mut add_to: Option<String> = None;
-        let mut run: Option<String> = None;
-        let testbench_tops: Vec<String> = self
-            .state
-            .runnable_testbenches()
-            .into_iter()
-            .map(|index| open.project.config.testbenches[index].top.to_lowercase())
-            .collect();
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (library, files) in files_by_library(&open.project, plan) {
-                let header = egui::CollapsingHeader::new(RichText::new(library).strong())
-                    .id_salt(library)
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        if files.is_empty() {
-                            ui.weak("(no files)");
-                        }
-                        for file in files {
-                            let selected = self
-                                .state
-                                .selected_file
-                                .as_deref()
-                                .is_some_and(|path| same_file(path, &file.source.path));
-                            let row = file_row(ui, file, selected);
-                            if row.clicked() {
-                                clicked = Some(file.source.path.clone());
-                            }
-                            if row.double_clicked() {
-                                double_clicked = Some(file.source.path.clone());
-                            }
-                            row.context_menu(|ui| {
-                                // The testbenches this file defines.
-                                for unit in &file.units {
-                                    if unit.kind == project::UnitKind::Entity && testbench_tops.contains(&unit.name) {
-                                        let button = egui::Button::new(format!("▶ Run {}", unit.name));
-                                        if ui
-                                            .add_enabled(!busy, button)
-                                            .on_hover_text("Build, then elaborate and run this testbench")
-                                            .clicked()
-                                        {
-                                            run = Some(unit.name.clone());
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                                // Not while building: the build is using the file list.
-                                if ui
-                                    .add_enabled(!busy, egui::Button::new("Remove from project"))
-                                    .on_hover_text("Takes it out of project.toml. The file stays on disk.")
-                                    .clicked()
-                                {
-                                    remove = Some((file.source.library.clone(), file.source.path.clone()));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    });
-                header.header_response.context_menu(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("Add files…")).clicked() {
-                        add_to = Some(library.to_string());
-                        ui.close();
-                    }
-                });
+            if self.state.tab == MainTab::Waves && self.state.waves.wave.is_some() {
+                ui.separator();
+                crate::wave_ui::cursor_bar(ui, &mut self.state.waves);
             }
         });
-        if clicked.is_some() {
-            self.state.selected_file = clicked;
-        }
-        if let Some(path) = double_clicked {
-            self.state.open_source(&path);
-        }
-        if let Some((library, path)) = remove {
-            self.state.remove_file(&library, &path);
-        }
-        if let Some(library) = add_to {
-            self.add_files_to(&library);
-        }
-        if let Some(top) = run {
-            self.state.run_testbench_named(&top);
-        }
     }
 
-    /// Waves and the source files open in tabs.
-    fn main_area(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.state.tab, MainTab::Waves, "Waves");
-            crate::editor_ui::tab_buttons(ui, &mut self.state, &mut self.close_request);
-        });
-        ui.separator();
-
-        match self.state.tab {
-            MainTab::Waves => crate::wave_ui::waves_tab(ui, &mut self.state),
-            MainTab::Source => crate::editor_ui::editor_view(ui, &mut self.state, &mut self.find),
-        }
-    }
-
-    /// The bottom panel: Output or Problems, which can be hidden.
-    fn messages_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let state = &mut self.state;
-            let problems = state.session.problems.len();
-            let label = if problems == 0 { "Problems".to_string() } else { format!("Problems ({problems})") };
-            for (tab, label) in [(MessageTab::Output, "Output".to_string()), (MessageTab::Problems, label)] {
-                if ui.selectable_label(state.messages_open && state.messages == tab, label).clicked() {
-                    state.show_messages(tab);
+    /// The first tab is always the waves; source files follow it.
+    fn tab_strip(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // Many open files scroll sideways rather than widening the window.
+        egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                let path = self.state.waves.path();
+                let name = path.as_ref().and_then(|path| path.file_stem()).map(|name| name.to_string_lossy());
+                let title = name.map_or("Waves".to_string(), |name| format!("{name} waves"));
+                let hover = path.as_ref().map_or("The waveform view".to_string(), |path| path.display().to_string());
+                let selected = self.state.tab == MainTab::Waves;
+                if tab(ui, &title, &hover, selected, false) == Some(TabAction::Show) {
+                    self.state.tab = MainTab::Waves;
                 }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (text, hint) = if state.messages_open { ("Hide", "Hide this panel") } else { ("Show", "Show this panel") };
-                if ui.small_button(text).on_hover_text(hint).clicked() {
-                    state.messages_open = !state.messages_open;
-                }
-                if state.messages_open && state.messages == MessageTab::Output && ui.small_button("Clear").clicked() {
-                    state.session.clear_log();
-                }
+                crate::editor_ui::tab_buttons(ui, &mut self.state, &mut self.close_request);
             });
         });
-        if !self.state.messages_open {
-            return;
-        }
-        ui.separator();
-        match self.state.messages {
-            MessageTab::Output => self.output_view(ui),
-            MessageTab::Problems => self.problems_view(ui),
-        }
     }
 
-    fn output_view(&self, ui: &mut egui::Ui) {
-        let log = &self.state.session.log;
-        if log.is_empty() && self.state.open.is_none() {
-            ui.label("Open a project (File > Open project…) or create one from a folder of VHDL files (File > New project…).");
-            return;
+    /// When a waveform with nothing shown yet opens, brings up its signal
+    /// list, since picking signals is the next thing to do.
+    fn offer_signals(&mut self) {
+        let has_waveform = self.state.waves.wave.is_some();
+        if has_waveform && !self.had_waveform && self.state.waves.list.is_empty() {
+            self.sidebar.show(SidebarView::Signals);
         }
-        let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
-        // Only the visible rows are laid out, so a huge log stays fast.
-        egui::ScrollArea::both()
-            .auto_shrink(false)
-            .stick_to_bottom(true)
-            .show_rows(ui, row_height, log.len(), |ui, rows| {
-                for line in &log[rows] {
-                    let text = RichText::new(&line.text).monospace();
-                    let text = match line.style {
-                        LogStyle::Plain => text,
-                        LogStyle::Heading => text.strong(),
-                        LogStyle::Note => text.color(ui.visuals().weak_text_color()),
-                        LogStyle::Warning => text.color(ui.visuals().warn_fg_color),
-                        LogStyle::Error => text.color(ui.visuals().error_fg_color),
-                        LogStyle::Success => text.color(success_colour(ui)).strong(),
-                    };
-                    ui.add(egui::Label::new(text).extend());
-                }
-            });
-    }
-
-    fn problems_view(&mut self, ui: &mut egui::Ui) {
-        if self.state.session.problems.is_empty() {
-            ui.label("No problems.");
-            return;
-        }
-        let mut clicked = None;
-        egui::ScrollArea::vertical()
-            .id_salt("problem_list")
-            .max_height(ui.available_height() * 0.45)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for (index, problem) in self.state.session.problems.iter().enumerate() {
-                    let selected = self.state.selected_problem == Some(index);
-                    if problem_row(ui, problem, selected).clicked() {
-                        clicked = Some(index);
-                    }
-                }
-            });
-        if let Some(index) = clicked {
-            self.state.select_problem(index);
-        }
-
-        ui.separator();
-        let problem = self.state.selected_problem.and_then(|i| self.state.session.problems.get(i));
-        match problem {
-            Some(problem) => {
-                egui::ScrollArea::both().id_salt("problem_details").auto_shrink(false).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&problem.details).monospace()).extend());
-                });
-            }
-            None => {
-                ui.weak("Click a problem to see nvc's full message.");
-            }
-        }
+        self.had_waveform = has_waveform;
     }
 }
 
@@ -655,15 +291,25 @@ impl eframe::App for StudioApp {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("files")
-            .resizable(true)
-            .default_size(280.0)
-            .show(ui, |ui| self.file_panel(ui));
-        // After the file list, so it sits under the main area only. Hidden,
-        // it shrinks to its tab row.
+        self.offer_signals();
+
+        let fill = ui.visuals().panel_fill;
+        let frame = |x: i8, y: i8| Frame::new().fill(fill).inner_margin(Margin::symmetric(x, y));
+        egui::Panel::top("toolbar").exact_size(46.0).frame(frame(8, 0)).show(ui, |ui| self.toolbar(ui));
+        if self.state.nvc.is_err() {
+            let banner = Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(Margin::symmetric(12, 0));
+            egui::Panel::top("nvc_banner").exact_size(40.0).frame(banner).show(ui, |ui| self.nvc_banner(ui));
+        }
+        egui::Panel::bottom("status").exact_size(30.0).frame(frame(10, 0)).show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("rail").exact_size(60.0).frame(frame(5, 6)).show(ui, |ui| self.rail(ui));
+        if self.sidebar.open {
+            egui::Panel::left("sidebar")
+                .resizable(true)
+                .default_size(244.0)
+                .min_size(150.0)
+                .frame(frame(8, 6))
+                .show(ui, |ui| self.sidebar_panel(ui));
+        }
         // Open and hidden are separate panels, so reopening brings back
         // the height it had, not the hidden one.
         let messages_id = if self.state.messages_open { "messages" } else { "messages_hidden" };
@@ -672,12 +318,18 @@ impl eframe::App for StudioApp {
             .default_size(220.0)
             .min_size(if self.state.messages_open { 120.0 } else { 0.0 })
             .show(ui, |ui| self.messages_panel(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.main_area(ui));
+        egui::Panel::top("tabs").exact_size(34.0).frame(frame(0, 0)).show(ui, |ui| self.tab_strip(ui));
+        let main_frame = Frame::new().fill(ui.visuals().faint_bg_color).inner_margin(Margin::symmetric(6, 5));
+        egui::CentralPanel::default().frame(main_frame).show(ui, |ui| match self.state.tab {
+            MainTab::Waves => crate::wave_ui::waves_tab(ui, &mut self.state),
+            MainTab::Source => crate::editor_ui::editor_view(ui, &mut self.state, &mut self.find),
+        });
         crate::editor_ui::unsaved_changes_dialog(&ctx, &mut self.state, &mut self.close_request, &mut self.allow_close);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, RECENT_PROJECTS_KEY, &self.state.recent.paths().to_vec());
+        eframe::set_value(storage, NVC_PROGRAM_KEY, &self.nvc_program);
     }
 
     fn on_exit(&mut self) {
@@ -689,148 +341,9 @@ impl eframe::App for StudioApp {
     }
 }
 
-/// A file clicked or double-clicked in the hierarchy view.
-#[derive(Default)]
-struct PickedFile {
-    clicked: Option<PathBuf>,
-    double_clicked: Option<PathBuf>,
-    /// A testbench to run (right-click on the top of a tree).
-    run: Option<String>,
-}
-
-/// One block of the design hierarchy and, folded under it, its instances.
-/// Click selects the entity's file; double-click opens it.
-fn hierarchy_node(
-    ui: &mut egui::Ui,
-    node: &HierarchyNode,
-    parent_id: egui::Id,
-    selected_file: Option<&Path>,
-    picked: &mut PickedFile,
-) {
-    // Instance labels are unique within their parent, so this is too.
-    let id = parent_id.with((&node.label, &node.entity));
-    let name = if node.label.is_empty() {
-        node.entity.clone()
-    } else {
-        format!("{} : {}", node.label, node.entity)
-    };
-    let place = match (&node.found, &node.other_library) {
-        (Some((library, _)), _) => library.clone(),
-        (None, Some(library)) => format!("{library}, not in project"),
-        (None, None) => "not in project".to_string(),
-    };
-    let file = node.found.as_ref().map(|(_, file)| file);
-    let selected = file.is_some_and(|file| selected_file.is_some_and(|selected| same_file(selected, file)));
-
-    let mut header = |ui: &mut egui::Ui| {
-        let text = if node.found.is_some() { RichText::new(name.as_str()) } else { RichText::new(name.as_str()).weak() };
-        let hover = match file {
-            Some(file) => format!("{}  (double-click to edit)", file.display()),
-            None => "Not defined in this project's files (e.g. a vendor or OSVVM library), so there's no file to open"
-                .to_string(),
-        };
-        let row = ui.selectable_label(selected, text).on_hover_text(hover);
-        ui.weak(format!("({place})"));
-        if node.recursive {
-            ui.weak("(recursive)").on_hover_text("This entity is also above here, so its contents aren't repeated");
-        }
-        if node.label.is_empty() {
-            row.context_menu(|ui| {
-                if ui.button(format!("▶ Run {}", node.entity)).clicked() {
-                    picked.run = Some(node.entity.clone());
-                    ui.close();
-                }
-            });
-        }
-        if let Some(file) = file {
-            if row.clicked() {
-                picked.clicked = Some(file.clone());
-            }
-            if row.double_clicked() {
-                picked.double_clicked = Some(file.clone());
-            }
-        }
-    };
-
-    if node.children.is_empty() {
-        // Line up with the names of nodes that have a fold arrow.
-        ui.horizontal(|ui| {
-            ui.add_space(ui.spacing().icon_width + ui.spacing().item_spacing.x);
-            header(ui);
-        });
-    } else {
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| header(ui))
-            .body(|ui| {
-                for child in &node.children {
-                    hierarchy_node(ui, child, id, selected_file, picked);
-                }
-            });
-    }
-}
-
-/// One file in the tree: a dot if it needs compiling, the file name, and
-/// the units it defines on hover.
-fn file_row(ui: &mut egui::Ui, file: &PlannedFile, selected: bool) -> egui::Response {
-    let name = file_name(&file.source.path);
-    // "•" rather than "●": egui's built-in font has no "●".
-    let text = if file.needs_compile { format!("• {name}") } else { format!("   {name}") };
-    let units: Vec<String> = file.units.iter().map(|unit| format!("{:?} {}", unit.kind, unit.name)).collect();
-    let hover = format!(
-        "{}  (double-click to edit)\n{}{}",
-        file.source.path.display(),
-        if file.needs_compile { "Needs compiling\n" } else { "" },
-        units.join("\n")
-    );
-    ui.selectable_label(selected, text).on_hover_text(hover)
-}
-
-fn problem_row(ui: &mut egui::Ui, problem: &Problem, selected: bool) -> egui::Response {
-    // Coloured text is hard to read on the selection highlight.
-    let colour = if selected {
-        ui.visuals().strong_text_color()
-    } else if problem.severity.is_error() {
-        ui.visuals().error_fg_color
-    } else {
-        ui.visuals().warn_fg_color
-    };
-    let location = problem
-        .location
-        .as_ref()
-        .map(|location| format!("{location}  "))
-        .unwrap_or_default();
-    let text = RichText::new(format!("{}: {location}{}", problem.severity, problem.message)).color(colour);
-    ui.selectable_label(selected, text)
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 /// True for files with a waveform extension (.fst, .vcd, .ghw).
 fn is_waveform_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| wave::SUPPORTED_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-}
-
-/// Green that's readable on both light and dark backgrounds.
-fn success_colour(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(0x6c, 0xc6, 0x6f)
-    } else {
-        Color32::from_rgb(0x1b, 0x7f, 0x2a)
-    }
-}
-
-/// Asks the user for their Quartus folder. Either the `quartus` folder or
-/// the one above it (e.g. `C:\\intelFPGA_lite\\23.1std`) will do; a folder
-/// that's neither is passed on as it is, so the install explains the problem.
-fn pick_quartus_folder() -> Option<PathBuf> {
-    let picked = rfd::FileDialog::new()
-        .set_title("Quartus installation folder (e.g. C:\\intelFPGA_lite\\23.1std)")
-        .pick_folder()?;
-    Some(nvc::quartus_root_from(&picked).unwrap_or(picked))
 }

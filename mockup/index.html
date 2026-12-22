@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>NVC Studio layout mockup</title>
+<style>
+:root{--bg:#1b1c1e;--panel:#232427;--raise:#2d2f33;--deep:#141517;--line:#36383d;--ink:#e8e8ea;--dim:#9c9ea6;--acc:#5aa2ff;--accbg:#23405f;--on:#0c1726;
+--ok:#5fcf80;--warn:#f0b050;--err:#ff6b63;--wave:#5fd38a;--unk:#ff9a3d;--ca:#ffd740;--cb:#45cfe6;--kw:#c792ea;--ty:#6cc4d8;--st:#d7ba7d;--co:#7c8a78;color-scheme:dark}
+[data-theme=light]{--bg:#f4f4f5;--panel:#fff;--raise:#e9eaed;--deep:#fff;--line:#d5d7dc;--ink:#1d1e21;--dim:#61646d;--acc:#1767cf;--accbg:#d6e6fb;--on:#fff;
+--ok:#18803a;--warn:#9a5d00;--err:#c62f27;--wave:#12803e;--unk:#c25b00;--ca:#a87900;--cb:#007f98;--kw:#8431b0;--ty:#0b7285;--st:#8a5a00;--co:#64705f;color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 Inter,"Segoe UI",system-ui,sans-serif;display:grid;grid-template-rows:46px auto 1fr 26px;overflow:hidden;user-select:none}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;border-radius:6px;padding:0 10px;height:30px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--raise)}button:disabled{opacity:.35;pointer-events:none}
+:focus-visible{outline:2px solid var(--acc);outline-offset:-1px}
+input,select{background:var(--deep);border:1px solid var(--line);border-radius:6px;height:30px;padding:0 9px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono{font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace;font-size:12.5px}
+.dim{color:var(--dim)}.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}
+.grow{flex:1}.sep{width:1px;height:20px;background:var(--line);margin:0 4px;flex:none}
+header{display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+header b{font-weight:600;padding:0 6px;white-space:nowrap}
+.run{background:var(--acc);color:var(--on);font-weight:600;padding:0 14px}.run:hover{background:var(--acc);filter:brightness(1.1)}
+.pick{display:flex;border:1px solid var(--line);border-radius:7px;background:var(--deep)}
+.pick select{border:0;background:var(--deep);height:28px}.pick button{height:28px;padding:0 8px}
+#banner{display:none;align-items:center;gap:10px;padding:8px 14px;background:var(--raise);border-bottom:1px solid var(--line)}
+header{grid-row:1}#banner{grid-row:2}main{grid-row:3}body>footer{grid-row:4}
+main{display:grid;grid-template-columns:52px auto 1fr;min-height:0}
+nav{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:6px 0;gap:4px}
+nav button{width:44px;height:46px;padding:0;flex-direction:column;justify-content:center;gap:2px;font-size:10.5px;color:var(--dim)}
+nav button svg.i{width:19px;height:19px}nav .on{color:var(--ink);background:var(--accbg)}
+aside{width:244px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+aside h2{font-size:13px;font-weight:600;margin:0;padding:11px 12px 8px;display:flex;align-items:center}
+aside h2 button{height:24px;padding:0 6px;margin-left:auto}
+.list{overflow:auto;flex:1;padding:0 6px 8px}
+.it{display:flex;align-items:center;gap:7px;height:27px;padding:0 8px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.it span:first-of-type{overflow:hidden;text-overflow:ellipsis}
+.it:hover{background:var(--raise)}.it.on{background:var(--accbg)}.it .r{margin-left:auto;font-size:12px}
+.it button{height:22px;padding:0 6px;margin-left:auto;visibility:hidden}.it:hover button,.it button:focus-visible{visibility:visible}
+#work{display:grid;grid-template-rows:36px 1fr auto;min-height:0}
+#tabs{display:flex;background:var(--panel);border-bottom:1px solid var(--line);overflow:hidden}
+#tabs button{border-radius:0;height:36px;padding:0 14px;color:var(--dim);border-right:1px solid var(--line)}
+#tabs .on{background:var(--bg);color:var(--ink);box-shadow:inset 0 2px var(--acc)}
+#view{min-height:0;display:flex;flex-direction:column}
+.tools{display:flex;align-items:center;gap:2px;height:40px;padding:0 8px;border-bottom:1px solid var(--line);flex:none;overflow:hidden}
+.tools button{padding:0 8px}.tools input{width:130px;margin:0 4px}
+#sel{background:var(--accbg)}#sel select{margin:0 4px}
+#wv{flex:1;display:grid;min-height:0;overflow:auto;position:relative;background:var(--deep);align-content:start}
+.hd{position:sticky;top:0;background:var(--panel);height:28px;border-bottom:1px solid var(--line);z-index:3;display:flex;align-items:center;padding:0 10px;color:var(--dim);font-size:12px}
+.rz{position:absolute;right:-3px;top:0;width:7px;height:100%;cursor:col-resize;z-index:4}.rz:hover{background:var(--acc)}
+.col{border-right:1px solid var(--line)}
+.rw{height:30px;display:flex;align-items:center;gap:8px;padding:0 10px;white-space:nowrap;overflow:hidden;cursor:pointer}
+.rw:hover{background:var(--panel)}.rw.on{background:var(--accbg)}
+.rw.g{background:var(--panel);font-weight:600;cursor:default}
+.rw i{font-style:normal;color:var(--dim);width:12px}
+#plot{position:relative;overflow:hidden}#plot svg{display:block;cursor:crosshair}
+#code{flex:1;overflow:auto;margin:0;padding:8px 0;background:var(--deep);user-select:text;line-height:21px}
+#code div{padding-left:62px;position:relative;white-space:pre;min-height:21px}
+#code div::before{content:attr(data-n);position:absolute;left:0;width:44px;text-align:right;color:var(--dim);opacity:.7}
+#code .hit{background:color-mix(in srgb,var(--err) 20%,transparent)}
+#code .hit.w{background:color-mix(in srgb,var(--warn) 18%,transparent)}
+.k{color:var(--kw)}.t{color:var(--ty)}.s{color:var(--st)}.c{color:var(--co)}
+#bot{border-top:1px solid var(--line);background:var(--panel)}
+#bt{display:flex;align-items:center;height:34px;padding:0 8px;gap:2px}
+#bt button{height:26px;color:var(--dim)}#bt .on{color:var(--ink);background:var(--raise)}
+#bb{height:168px;overflow:auto;border-top:1px solid var(--line);padding:4px 6px}
+#bb .it{height:28px}#bb .mono{user-select:text}
+#bb table{width:100%;border-collapse:collapse}#bb td,#bb th{text-align:left;padding:5px 10px;font-weight:400}#bb th{color:var(--dim)}
+#bb tr[data-top]{cursor:pointer}#bb tr[data-top]:hover{background:var(--raise)}
+footer{display:flex;align-items:center;gap:4px;padding:0 8px;background:var(--panel);border-top:1px solid var(--line);color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden}
+footer button{height:22px;font-size:12px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:18px;width:400px;box-shadow:0 12px 40px #0007}
+dialog::backdrop{background:#0006}dialog h3{margin:0 0 14px;font-size:16px;font-weight:600}
+dialog label{display:grid;grid-template-columns:120px 1fr;align-items:center;margin-bottom:9px}
+dialog footer{border:0;padding:8px 0 0;justify-content:flex-end;font-size:13px}dialog footer button{height:32px;font-size:13px;color:var(--ink)}
+@media(max-width:1000px){.w{display:none}aside{width:200px}}
+</style>
+</head>
+<body>
+<header>
+  <button id="menu" title="File, Project, Libraries and Help menus live here"><svg class="i"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
+  <b>uart_core</b><span class="sep"></span>
+  <div class="pick"><select id="tb" aria-label="Testbench"></select><button id="cfg" title="Testbench settings: stop time, generics"><svg class="i"><path d="M2 5h7M13 5h1M2 11h1M7 11h7"/><circle cx="11" cy="5" r="2"/><circle cx="5" cy="11" r="2"/></svg></button></div>
+  <button class="run" id="run" title="Build what changed, then run (F5)"></button>
+  <button id="build" title="Compile what changed (F7)"><svg class="i"><path d="M3 13l6-6M8 3l5 5-2 2-5-5z"/></svg>Build</button>
+  <button id="all" title="Run every testbench"><svg class="i"><path d="M2 3l5 5-5 5zM9 3l5 5-5 5z"/></svg><span class="w">Run all</span></button>
+  <span class="sep"></span><span id="stat"></span><span class="grow"></span>
+  <button id="theme" title="Light or dark theme"><svg class="i"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 000-11z" fill="currentColor"/></svg></button>
+</header>
+<div id="banner"><b class="warn">nvc isn't installed, or couldn't be found</b><span class="dim">You can still edit files and open waveforms.</span><span class="grow"></span><button class="run" data-fix>Locate nvc…</button><button data-fix>Download page</button></div>
+<main><nav id="rail"></nav><aside id="side"></aside>
+<section id="work"><div id="tabs"></div><div id="view"></div>
+<div id="bot"><div id="bt"></div><div id="bb"></div></div></section></main>
+<footer><button id="nvc" title="Click to preview the 'nvc not found' state"></button><span class="sep"></span><span id="cur"></span><span class="grow"></span><span>Layout mockup, sample data</span></footer>
+<dialog id="dlg"><h3 id="dt"></h3>
+<label>Stop time<input id="stop" value="1800 ns"></label><label>CLKS_PER_BIT<input id="g1" value="8"></label><label>VHDL standard<select id="std"><option>2008<option>2019<option>1993</select></label><label>Extra nvc options<input id="xo" placeholder="none"></label>
+<footer><button id="dc">Cancel</button><button class="run" id="ds">Save</button></footer></dialog>
+<script>
+{
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ic=(d,x='')=>`<svg class="i" ${x}><path d="${d}"/></svg>`;
+const PLAY='M4 3l9 5-9 5z';
+// ---------- sample design: UART transmitter, 10 ns clock, 8 clocks per bit
+const END=1800,clk=[[0,0]];for(let t=5;t<END;t+=5)clk.push([t,(t/5)%2]);
+const tx=[[0,'U'],[5,1]],st=[[0,'idle']],bc=[[0,0]];
+for(const [t0,b] of [[65,0xA5],[905,0x3C]]){
+  st.push([t0,'start'],[t0+80,'data'],[t0+720,'stop'],[t0+800,'idle']);
+  const push=(t,v)=>{if(tx[tx.length-1][1]!==v)tx.push([t,v])};
+  push(t0,0);for(let i=0;i<8;i++){push(t0+80*(i+1),b>>i&1);if(i)bc.push([t0+80*(i+1),i])}
+  bc.push([t0+720,0]);push(t0+720,1);
+}
+const S={
+ clk:{d:clk},rst:{d:[[0,1],[35,0]]},
+ tx_valid:{d:[[0,0],[55,1],[65,0],[895,1],[905,0]]},tx_ready:{d:[[0,0],[35,1],[65,0],[865,1],[905,0],[1705,1]]},
+ tx_data:{w:8,d:[[0,'U'],[55,0xA5],[895,0x3C]]},state:{e:1,d:st},bit_cnt:{w:3,d:bc},tx:{d:tx}};
+const DIR={clk:'in',rst:'in',tx_valid:'in',tx_ready:'out',tx_data:'in',tx:'out'};
+const F={
+'uart_tx.vhd':`library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+entity uart_tx is
+  generic (CLKS_PER_BIT : positive := 868);
+  port (
+    clk      : in  std_logic;
+    rst      : in  std_logic;
+    tx_valid : in  std_logic;
+    tx_ready : out std_logic;
+    tx_data  : in  std_logic_vector(7 downto 0);
+    tx       : out std_logic);
+end entity;
+
+architecture rtl of uart_tx is
+  type state_t is (idle, start, data, stop);
+  signal state   : state_t := idle;
+  signal bit_cnt : unsigned(2 downto 0) := (others => '0');
+  signal parity  : std_logic; -- reserved
+begin
+  tx_ready <= '1' when state = idle and rst = '0' else '0';
+  -- state machine continues here
+end architecture;`,
+'uart_rx.vhd':`library ieee;
+use ieee.std_logic_1164.all;
+
+entity uart_rx is
+  port (
+    clk     : in  std_logic;
+    rx      : in  std_logic;
+    rx_data : out std_logic_vector(7 downto 0));
+end entity;
+
+architecture rtl of uart_rx is
+  signal shift_reg : std_logic_vector(7 downto 0);
+begin
+  process (clk) is
+  begin
+    if rising_edge(clk) then
+      shift_reg <= rx & shift_reg(7 downto 1);
+      rx_data   <= shift_reg(6 downto 0);
+    end if;
+  end process;
+end architecture;`,
+'uart_tx_tb.vhd':`library ieee;
+use ieee.std_logic_1164.all;
+
+entity uart_tx_tb is
+  generic (CLKS_PER_BIT : positive := 8);
+end entity;
+
+architecture sim of uart_tx_tb is
+  signal clk : std_logic := '0';
+begin
+  clk <= not clk after 5 ns;
+  -- stimulus and checks continue here
+end architecture;`};
+for(const n of ['uart_pkg','baud_gen','baud_gen_tb','uart_rx_tb'])F[n+'.vhd']=`-- ${n}.vhd\n-- (contents left out of this mockup)`;
+const ln=(f,x)=>F[f].split('\n').findIndex(l=>l.includes(x))+1;
+const P=[{e:1,f:'uart_rx.vhd',l:ln('uart_rx.vhd','(6 downto 0)'),m:'length of value 7 does not match length of target rx_data, 8'},
+ {f:'uart_tx.vhd',l:ln('uart_tx.vhd','parity'),m:'signal parity is never used'}];
+const T=[['uart_tx_tb','pass','0.31 s','2 bytes sent and checked'],['baud_gen_tb','pass','0.12 s','divider correct'],['uart_rx_tb','fail','','uart_rx.vhd did not compile']];
+const LOG=[['dim','Building uart_tx_tb (3 files needed, uart_rx.vhd not needed)'],['','[1/3] uart_pkg.vhd'],['','[2/3] uart_tx.vhd'],['','[3/3] uart_tx_tb.vhd'],['','note: byte 0xA5 sent',865],['','note: byte 0x3C sent',1705],['ok','Passed in 0.31 s, waveform saved']];
+// ---------- state
+let side='files',open=true,tab='waves',tabs=['uart_tx.vhd'],hit=0,bot='problems',botOpen=true,nvc=true,busy=0,msg='<span class="ok">Passed</span> <span class="dim w">0.31 s</span>',
+ rows=['clk','rst','tx_valid','tx_ready','tx_data','state','bit_cnt','tx'].map(n=>({n,rx:'hex',c:''})),sel=new Set(['tx_data']),last='tx_data',
+ t0=0,t1=1000,A=145,B=865,nw=150,vw=80,q='',undo=[],redo=[],W=600;
+const snap=()=>JSON.stringify(rows),edit=f=>{undo.push(snap());redo=[];f();draw()};
+const back=(a,b)=>{if(!a.length)return;b.push(snap());rows=JSON.parse(a.pop());sel=new Set([...sel].filter(n=>rows.some(r=>r.n===n)));draw()};
+const at=(n,t)=>{let v;for(const [x,y] of S[n].d){if(x>t)break;v=y}return v};
+const fmt=(r,v)=>{const s=S[r.n];if(!s.w)return String(v);if(v==='U')return r.rx==='binary'?'U'.repeat(s.w):'U'.repeat(Math.ceil(s.w/4));
+ return r.rx==='hex'?v.toString(16).toUpperCase().padStart(Math.ceil(s.w/4),'0'):r.rx==='binary'?v.toString(2).padStart(s.w,'0'):r.rx==='signed'?String(v>=2**(s.w-1)?v-2**s.w:v):String(v)};
+const X=t=>(t-t0)/(t1-t0)*W;
+const view=(a,b)=>{let w=Math.min(END,Math.max(40,b-a));t0=Math.max(0,Math.min(END-w,a));t1=t0+w;waves()};
+const zoom=(k,c=(t0+t1)/2)=>view(c-(c-t0)*k,c+(t1-c)*k);
+const show=t=>{A=t;if(t<t0||t>t1)view(t-(t1-t0)/2,t+(t1-t0)/2)};
+const go=(f,l,w)=>{if(!tabs.includes(f))tabs.push(f);tab=f;hit=l?{l,w}:0;draw();$('#code .hit')?.scrollIntoView({block:'center'})};
+// ---------- drawing
+function wave(r,y){
+ const s=S[r.n],col=r.c||'var(--wave)',top=y+7,bot=y+23,mid=y+15,ev=s.d;let p='',o='';
+ for(let i=0;i<ev.length;i++){const [a,v]=ev[i],e=ev[i+1]?.[0]??END;if(e<t0||a>t1)continue;
+  const x0=Math.max(-5,X(a)),x1=Math.min(W+5,X(e)),un=v==='U';
+  if(!s.w&&!s.e){ if(un){o+=`<rect x="${x0}" y="${top}" width="${x1-x0}" height="16" fill="var(--unk)" fill-opacity=".3" stroke="var(--unk)"/>`;continue}
+   const h=v?top:bot;p+=(p&&ev[i-1]?.[1]!=='U'?'L':'M')+`${x0} ${h}L${x1} ${h}`;continue}
+  const c=un?'var(--unk)':col,k=Math.min(3,(x1-x0)/2);
+  o+=`<path d="M${x0} ${mid}L${x0+k} ${top}H${x1-k}L${x1} ${mid}L${x1-k} ${bot}H${x0+k}Z" fill="${c}" fill-opacity=".1" stroke="${c}" stroke-width="1.4"/>`;
+  const a0=Math.max(0,x0),a1=Math.min(W,x1),tx=fmt(r,v);if(a1-a0>tx.length*7.6+8)o+=`<text x="${(a0+a1)/2}" y="${mid+4.5}" text-anchor="middle" fill="var(--ink)" class="mono">${tx}</text>`}
+ return o+(p?`<path d="${p}" fill="none" stroke="${col}" stroke-width="1.5"/>`:'')}
+function waves(){
+ const wv=$('#wv');if(!wv)return;
+ wv.style.gridTemplateColumns=`${nw}px ${vw}px minmax(0,1fr)`;W=Math.max(80,wv.clientWidth-nw-vw);
+ const H=rows.length*30,step=[10,20,50,100,200,500].find(s=>(t1-t0)/s<=W/75)||500;let g='',rl='';
+ for(let t=Math.ceil(t0/step)*step;t<=t1;t+=step){g+=`<path d="M${X(t)} 0V${H}" stroke="var(--line)" stroke-opacity=".55"/>`;if(X(t)<W-45)rl+=`<span style="position:absolute;left:${X(t)+4}px">${t} ns</span>`}
+ const cl=(t,c,d='')=>t>=t0&&t<=t1?`<path d="M${X(t)} 0V${H}" stroke="${c}" stroke-width="1.5" ${d}/>`:'';
+ $('#names').innerHTML=rows.map(r=>`<div class="rw ${sel.has(r.n)?'on':''}" data-row="${r.n}" title="${r.n}"><i>${{in:'›',out:'‹'}[DIR[r.n]]||'·'}</i><span style="color:${r.c||'inherit'}">${r.n}</span></div>`).join('');
+ $('#vals').innerHTML=rows.map(r=>`<div class="rw mono ${sel.has(r.n)?'on':''}" data-row="${r.n}">${fmt(r,at(r.n,A))}</div>`).join('');
+ $('#ruler').innerHTML=rl;
+ $('#plot').innerHTML=`<svg width="${W}" height="${H}">${rows.map((r,i)=>sel.has(r.n)?`<rect y="${i*30}" width="${W}" height="30" fill="var(--accbg)" fill-opacity=".45"/>`:'').join('')}${g}${rows.map((r,i)=>wave(r,i*30)).join('')}${cl(B,'var(--cb)','stroke-dasharray="4 3"')}${cl(A,'var(--ca)')}</svg>`;
+ foot();
+}
+function foot(){$('#nvc').innerHTML=nvc?'nvc 1.23.0':'<span class="warn">nvc not found</span>';
+ $('#cur').innerHTML=`<span style="color:var(--ca)">A ${A} ns</span> &nbsp; <span style="color:var(--cb)">B ${B} ns</span> &nbsp; Δ ${Math.abs(B-A)} ns${A!==B?` (${(1000/Math.abs(B-A)).toFixed(2)} MHz)`:''}`}
+const TOK=/(--.*$)|("[^"]*"|'[^']')|\b(library|use|all|entity|is|generic|port|in|out|end|architecture|of|type|signal|begin|process|if|then|when|else|and|not|others|downto|after)\b|\b(std_logic_vector|std_logic|unsigned|positive|state_t)\b/gi;
+const hl=l=>{let o='',i=0;for(const m of l.matchAll(TOK)){o+=esc(l.slice(i,m.index))+`<span class="${m[1]?'c':m[2]?'s':m[3]?'k':'t'}">${esc(m[0])}</span>`;i=m.index+m[0].length}return o+esc(l.slice(i))};
+function sidebar(){
+ $('#rail').innerHTML=[['files','Files','M4 2h5l3 3v9H4zM9 2v3h3'],['tree','Design','M6 2h4v3H6zM2 11h4v3H2zM10 11h4v3h-4zM8 5v3M4 11V8h8v3'],['signals','Signals','M1 11h3V5h4v6h4V5h3'],['tests','Tests','M3 8l3 3 7-7'],['libs','Libraries','M3 2v12M7 2v12M10 3l3 11']].map(([k,n,d])=>`<button data-side="${k}" class="${open&&side===k?'on':''}" title="${n} (click again to hide)">${ic(d)}${n}</button>`).join('');
+ const a=$('#side');a.style.display=open?'':'none';const file=f=>{const e=P.find(p=>p.f===f);return `<div class="it ${tab===f?'on':''}" data-file="${f}"><span>${f}</span>${e?`<span class="r ${e.e?'err':'warn'}">1</span>`:''}</div>`};
+ a.innerHTML={
+ files:()=>`<h2>Files<button data-todo="Pick VHDL files to add to a library">Add…</button></h2><div class="list"><div class="it dim"><span>uart_lib</span></div>${['uart_pkg','baud_gen','uart_tx','uart_rx'].map(n=>file(n+'.vhd')).join('')}<div class="it dim"><span>tb_lib</span></div>${['uart_tx_tb','baud_gen_tb','uart_rx_tb'].map(n=>file(n+'.vhd')).join('')}</div>`,
+ tree:()=>`<h2>Design</h2><div class="list">${[['uart_tx_tb','','uart_tx_tb.vhd',0],['dut','uart_tx','uart_tx.vhd',1],['baud','baud_gen','baud_gen.vhd',2]].map(([l,e,f,d])=>`<div class="it" data-file="${f}" style="padding-left:${8+d*18}px"><span>${l}</span><span class="dim">${e}</span></div>`).join('')}</div>`,
+ signals:()=>`<h2>Signals</h2><div style="padding:0 10px 8px"><input id="filt" placeholder="Search signals" style="width:100%" value="${esc(q)}"></div><div class="list"><div class="it dim"><span>uart_tx_tb.dut</span></div>${Object.keys(S).filter(n=>n.includes(q.toLowerCase())).map(n=>{const on=rows.some(r=>r.n===n);return `<div class="it" data-sig="${n}"><span class="${on?'dim':''}">${n}</span>${on?'<span class="r dim">shown</span>':'<button>Add</button>'}</div>`}).join('')}</div>`,
+ tests:()=>`<h2>Tests<button data-all>Run all</button></h2><div class="list">${T.map(t=>`<div class="it" data-top="${t[0]}"><span>${t[0]}</span><span class="r ${t[1]==='pass'?'ok':'err'}">${t[1]==='pass'?'Passed':'Failed'}</span></div>`).join('')}</div>`,
+ libs:()=>`<h2>Libraries</h2><div class="list">${[['OSVVM',1],['UVVM',0],['Intel Quartus',0]].map(([n,i])=>`<div class="it"><span>${n}</span>${i?'<span class="r ok">Installed</span>':`<button style="visibility:visible" data-todo="Would install ${n} in the background">Install</button>`}</div>`).join('')}</div>`}[side]();
+}
+function draw(){
+ document.querySelectorAll('.err-none').forEach(x=>x.remove());sidebar();
+ $('#run').innerHTML=busy?ic('M4 4h8v8H4z')+'Stop':ic(PLAY,'style="fill:currentColor"')+'Run';$('#run').disabled=$('#build').disabled=$('#all').disabled=!nvc;$('#stat').innerHTML=msg;$('#banner').style.display=nvc?'none':'flex';
+ $('#tabs').innerHTML=`<button data-tab="waves" class="${tab==='waves'?'on':''}">${ic('M1 11h3V5h4v6h4V5h3')}uart_tx_tb waves</button>`+tabs.map(f=>`<button data-tab="${f}" class="${tab===f?'on':''}">${f}<span data-close="${f}" title="Close" class="dim">×</span></button>`).join('');
+ const v=$('#view');
+ if(tab==='waves'){
+  const b=(id,t,d,off)=>`<button data-do="${id}" title="${t}" aria-label="${t}" ${off?'disabled':''}>${ic(d)}</button>`,one=sel.size===1;
+  const bar=sel.size>1?`<div class="tools" id="sel"><b>${sel.size} signals</b><select id="rx" aria-label="Radix"><option value="">Radix…<option>hex<option>unsigned<option>signed<option>binary</select><select id="cl" aria-label="Colour"><option value="">Colour…<option value="-">Default<option value="var(--acc)">Blue<option value="var(--unk)">Orange<option value="var(--kw)">Violet</select><button data-do="del">Remove</button><button data-do="none">Clear selection</button></div>`
+  :`<div class="tools">${b('undo','Undo (Ctrl+Z)','M6 4L3 7l3 3M3 7h6a4 4 0 010 7H7',!undo.length)}${b('redo','Redo (Ctrl+Y)','M10 4l3 3-3 3M13 7H7a4 4 0 000 7h2',!redo.length)}<span class="sep"></span>${b('fit','Show the whole run (F)','M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3')}${b('in','Zoom in (Ctrl+wheel)','M8 3v10M3 8h10')}${b('out','Zoom out (Ctrl+wheel)','M3 8h10')}<span class="sep"></span>${b('prev','Previous edge (Left)','M10 3L5 8l5 5M3 3v10',!one)}${b('next','Next edge (Right)','M6 3l5 5-5 5M13 3v10',!one)}<input id="find" placeholder="${one?'Find value':'Select a signal'}" ${one?'':'disabled'}>${one&&S[last]?.w?`<select id="rx" aria-label="Radix">${['hex','unsigned','signed','binary'].map(x=>`<option ${rows.find(r=>r.n===last)?.rx===x?'selected':''}>${x}`).join('')}</select>`:''}<span class="grow"></span><button data-todo="Would save the wave view as a PNG" class="w">Save image…</button></div>`;
+  const sy=$('#wv')?.scrollTop||0;
+  v.innerHTML=bar+`<div id="wv"><div class="hd col">Name<span class="rz" data-rz="n"></span></div><div class="hd col">At A<span class="rz" data-rz="v"></span></div><div class="hd mono" id="ruler" style="overflow:hidden"></div><div class="col" id="names"></div><div class="col" id="vals"></div><div id="plot"></div></div>`;waves();$('#wv').scrollTop=sy;
+ }else v.innerHTML=`<div id="code" class="mono">${F[tab].split('\n').map((l,i)=>`<div data-n="${i+1}" class="${hit&&hit.l===i+1?'hit '+(hit.w?'w':''):''}">${hl(l)}</div>`).join('')}</div>`;
+ $('#bt').innerHTML=[['problems',`Problems <span class="err">${P.length}</span>`],['output','Output'],['tests','Test results']].map(([k,n])=>`<button data-bot="${k}" class="${botOpen&&bot===k?'on':''}">${n}</button>`).join('')+`<span class="grow"></span><button data-hide>${botOpen?'Hide':'Show'}</button>`;
+ const bb=$('#bb');bb.style.display=botOpen?'':'none';
+ bb.innerHTML={problems:()=>P.map((p,i)=>`<div class="it" data-prob="${i}"><span class="${p.e?'err':'warn'}">${p.e?'Error':'Warning'}</span><span>${p.m}</span><span class="r dim">${p.f}:${p.l}</span></div>`).join(''),
+ output:()=>LOG.map(([c,m,t])=>`<div class="it mono" ${t?`data-time="${t}"`:''}><span class="${c}">${m}</span>${t?`<span class="r" style="color:var(--acc)">at ${t} ns</span>`:''}</div>`).join(''),
+ tests:()=>`<table><tr><th>Testbench<th>Result<th>Time<th>Details</tr>${T.map(t=>`<tr data-top="${t[0]}"><td>${t[0]}<td class="${t[1]==='pass'?'ok':'err'}">${t[1]==='pass'?'Passed':'Failed'}<td>${t[2]}<td class="dim">${t[3]}</tr>`).join('')}</table>`}[bot]();
+ foot();
+}
+// ---------- actions
+const say=m=>{msg=`<span class="dim">${esc(m)}</span>`;$('#stat').innerHTML=msg};
+function run(what,done){if(busy){clearTimeout(busy);busy=0;msg='<span class="warn">Stopped</span>';return draw()}
+ msg=`<span class="dim">${what}</span>`;busy=setTimeout(()=>{busy=0;done();draw()},900);draw()}
+const runTop=n=>{$('#tb').value=n;run(`Running ${n}…`,()=>{const t=T.find(x=>x[0]===n);if(t[1]==='pass'){msg=`<span class="ok">Passed</span> <span class="dim w">${t[2]}</span>`;if(n==='uart_tx_tb')tab='waves'}else{msg='<span class="err">Failed, 1 error</span>';bot='problems';botOpen=true}})};
+const runAll=()=>run('Running 3 testbenches…',()=>{msg='<span class="ok">2 passed</span>, <span class="err">1 failed</span>';bot='tests';botOpen=true});
+const step=f=>{if(sel.size!==1)return;const ts=S[last].d.map(e=>e[0]),t=f>0?ts.find(x=>x>A):ts.filter(x=>x<A).pop();if(t!==undefined){show(t);waves()}};
+const del=()=>{if(sel.size)edit(()=>{rows=rows.filter(r=>!sel.has(r.n));sel.clear()})};
+const DO={undo:()=>back(undo,redo),redo:()=>back(redo,undo),fit:()=>view(0,END),in:()=>zoom(.6),out:()=>zoom(1/.6),prev:()=>step(-1),next:()=>step(1),del,none:()=>{sel.clear();draw()}};
+$('#tb').innerHTML=T.map(t=>`<option>${t[0]}`).join('');
+$('#run').onclick=()=>runTop($('#tb').value);$('#all').onclick=runAll;
+$('#build').onclick=()=>run('Building…',()=>{msg='<span class="err">Built with 1 error</span>';bot='problems';botOpen=true});
+$('#menu').onclick=()=>say('File, Project, Libraries and Help menus go here');
+$('#theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'};
+$('#nvc').onclick=()=>{nvc=!nvc;draw()};
+$('#cfg').onclick=()=>{$('#dt').textContent=$('#tb').value+' settings';$('#dlg').showModal()};
+$('#dc').onclick=()=>$('#dlg').close();$('#ds').onclick=()=>{$('#dlg').close();say('Settings saved to project.toml')};
+document.addEventListener('click',e=>{const c=k=>e.target.closest(`[data-${k}]`);let x;
+ if(x=c('todo'))return say(x.dataset.todo);if(c('fix')){nvc=true;return draw()}if(c('all'))return runAll();
+ if(x=c('close')){const f=x.dataset.close;tabs=tabs.filter(t=>t!==f);if(tab===f)tab='waves';return draw()}
+ if(x=c('tab')){tab=x.dataset.tab;hit=0;return draw()}
+ if(x=c('side')){const k=x.dataset.side;open=!(open&&side===k);side=k;return draw()}
+ if(x=c('file'))return go(x.dataset.file);
+ if(x=c('sig')){const n=x.dataset.sig;if(e.target.closest('button'))edit(()=>{rows.push({n,rx:'hex',c:''});tab='waves'});return}
+ if(x=c('prob')){const p=P[x.dataset.prob];return go(p.f,p.l,!p.e)}
+ if(x=c('time')){tab='waves';draw();show(+x.dataset.time);return waves()}
+ if(x=c('top'))return runTop(x.dataset.top);
+ if(x=c('bot')){bot=x.dataset.bot;botOpen=true;return draw()}if(c('hide')){botOpen=!botOpen;return draw()}
+ if(x=c('do'))return DO[x.dataset.do]();
+ if(x=c('row')){const n=x.dataset.row,N=rows.map(r=>r.n);
+  if(e.ctrlKey||e.metaKey)sel.has(n)?sel.delete(n):sel.add(n);else if(e.shiftKey&&N.includes(last)){const [a,b]=[N.indexOf(last),N.indexOf(n)].sort((a,b)=>a-b);sel=new Set(N.slice(a,b+1))}else sel=new Set([n]);
+  last=sel.size===1?[...sel][0]:n;return draw()}});
+document.addEventListener('change',e=>{const v=e.target.value;if(!v)return;
+ if(e.target.id==='rx')edit(()=>rows.forEach(r=>{if(sel.has(r.n))r.rx=v}));
+ if(e.target.id==='cl')edit(()=>rows.forEach(r=>{if(sel.has(r.n))r.c=v==='-'?'':v}))});
+document.addEventListener('input',e=>{if(e.target.id==='filt'){q=e.target.value;sidebar();const f=$('#filt');f.focus();f.setSelectionRange(q.length,q.length)}});
+// One place for every shortcut, and none of them fire while typing.
+document.addEventListener('keydown',e=>{const k=e.key,ty=/INPUT|SELECT/.test(e.target.tagName);
+ if(k==='F5'){e.preventDefault();if(nvc)$('#run').click();return}if(k==='F7'){e.preventDefault();if(nvc)$('#build').click();return}
+ if(e.target.id==='find'&&k==='Enter'){const r=rows.find(r=>r.n===last),want=e.target.value.trim().toUpperCase().replace(/^0X/,''),h=S[last].d.filter(([t,v])=>fmt(r,v).toUpperCase()===want),n=h.find(([t])=>t>A)||h[0];n?(show(n[0]),waves()):say('Value not found');return}
+ if(ty||$('#dlg').open||tab!=='waves')return;
+ const z=(e.ctrlKey||e.metaKey)&&k.toLowerCase();if(z==='z'){e.preventDefault();return DO.undo()}if(z==='y'){e.preventDefault();return DO.redo()}if(z)return;
+ if(k==='f')DO.fit();if(k==='Delete')del();if(k==='ArrowLeft')step(-1);if(k==='ArrowRight')step(1)});
+document.addEventListener('wheel',e=>{const p=e.target.closest?.('#plot,#ruler');if(!p)return;const x=e.clientX-p.getBoundingClientRect().left;
+ if(e.ctrlKey){e.preventDefault();zoom(e.deltaY>0?1.25:.8,t0+x/W*(t1-t0))}else if(e.shiftKey){e.preventDefault();const d=(e.deltaY||e.deltaX)/800*(t1-t0);view(t0+d,t1+d)}},{passive:false});
+let drag=0;
+const place=e=>{const r=$('#plot').getBoundingClientRect(),raw=t0+(e.clientX-r.left)/W*(t1-t0),row=rows[Math.floor((e.clientY-r.top)/30)];let t=Math.round(Math.max(0,Math.min(END,raw)));
+ if(row){const n=S[row.n].d.map(v=>v[0]).sort((a,b)=>Math.abs(a-raw)-Math.abs(b-raw))[0];if(Math.abs(X(n)-X(raw))<8)t=n}
+ drag==='B'?B=t:A=t;waves()};
+document.addEventListener('pointerdown',e=>{const z=e.target.closest('[data-rz]');if(z){drag=z.dataset.rz;return}
+ if(e.target.closest('#plot')&&e.button===0){drag=e.shiftKey?'B':'A';place(e)}});
+document.addEventListener('pointermove',e=>{if(!drag)return;if(drag==='A'||drag==='B')return place(e);const l=$('#wv').getBoundingClientRect().left;
+ if(drag==='n')nw=Math.max(80,Math.min(400,e.clientX-l));else vw=Math.max(50,Math.min(300,e.clientX-l-nw));waves()});
+document.addEventListener('pointerup',()=>drag=0);
+const ro=new ResizeObserver(waves);ro.observe($('#work'));
+draw();
+}
+</script>
+</body>
+</html>
