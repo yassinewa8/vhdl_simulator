@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use studio_core::{Radix, SimTime, Value, default_radix, parse_logic_value};
 use wave::{BackgroundLoad, BackgroundOpen, SignalId, SignalKind, Waveform, open_in_background};
 
 use crate::cursors::{CursorLine, Cursors};
-use crate::layout::Layout;
+use crate::history::History;
+use crate::layout::{Layout, capture_rows, restore_rows};
 use crate::timeline::Timeline;
-use crate::wave_list::{Drop, RowRef, SignalList};
+use crate::wave_list::{Drop, Item, RowRef, SignalList};
 use crate::wave_style::WaveColour;
 
 /// A signal in the wave view.
@@ -41,6 +43,42 @@ impl DisplayedSignal {
     }
 }
 
+/// How wide the names and values columns are. Kept for all waveforms, and
+/// between runs of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColumnWidths {
+    pub names: f32,
+    pub values: f32,
+}
+
+impl Default for ColumnWidths {
+    fn default() -> ColumnWidths {
+        ColumnWidths { names: 180.0, values: 110.0 }
+    }
+}
+
+impl ColumnWidths {
+    const MIN_NAMES: f32 = 60.0;
+    const MIN_VALUES: f32 = 50.0;
+    /// The waves always keep at least this much.
+    const MIN_WAVES: f32 = 150.0;
+
+    /// These widths, limited to what fits in `total` pixels beside the waves.
+    pub fn fitted(self, total: f32) -> ColumnWidths {
+        let room = (total - Self::MIN_WAVES).max(Self::MIN_NAMES + Self::MIN_VALUES);
+        let values = self.values.clamp(Self::MIN_VALUES, room - Self::MIN_NAMES);
+        let names = self.names.clamp(Self::MIN_NAMES, room - values);
+        ColumnWidths { names, values }
+    }
+}
+
+/// The right-hand edge of a column, while it's being dragged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnEdge {
+    Names,
+    Values,
+}
+
 #[derive(Default)]
 pub struct WaveState {
     /// A file being opened in the background.
@@ -63,6 +101,11 @@ pub struct WaveState {
     pub selection: Vec<RowRef>,
     /// How far the signal list is scrolled down, in pixels.
     pub row_scroll: f32,
+    pub columns: ColumnWidths,
+    /// The column edge being dragged with the mouse.
+    pub column_drag: Option<ColumnEdge>,
+    /// Earlier versions of `list`, for undo and redo.
+    history: History,
     /// Zoom asked for by a toolbar button, applied around the centre on
     /// the next frame (the button doesn't know the wave area's size).
     pub zoom_request: Option<f64>,
@@ -156,6 +199,10 @@ impl WaveState {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let open_wake = wake.clone();
         self.wake = Some(wake);
+        // A reload keeps the setup, so it can keep its undo steps too.
+        if keep.is_none() {
+            self.history.clear();
+        }
         self.pending_layout = keep.or_else(|| layout_file.as_deref().and_then(Layout::load));
         self.saved_layout = None;
         self.unsaved_since = None;
@@ -172,6 +219,7 @@ impl WaveState {
         self.row_scroll = 0.0;
         self.cursors = Cursors::default();
         self.dragging = None;
+        self.column_drag = None;
         self.row_drag = None;
         self.row_drop = None;
         self.find_message = None;
@@ -206,6 +254,7 @@ impl WaveState {
                         self.load_shown();
                         self.saved_layout = Some(Layout::capture(self));
                     }
+                    self.history.start_from(capture_rows(&self.list));
                 }
                 Err(error) => self.error = Some(error.to_string()),
             }
@@ -235,6 +284,110 @@ impl WaveState {
         if !added.is_empty() {
             self.loads.push(wave.load_in_background(&added, wake));
         }
+    }
+
+    /// Makes an undo step if the list of rows changed. Call once per frame.
+    /// While the user is typing (e.g. a new name) it waits, so a whole name
+    /// is one step rather than one per letter.
+    pub fn track_edits(&mut self, typing: bool) {
+        if self.wave.is_some() && !typing {
+            self.history.track(capture_rows(&self.list));
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.wave.is_some() && self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.wave.is_some() && self.history.can_redo()
+    }
+
+    /// Takes back the last change to the list of rows.
+    pub fn undo(&mut self) {
+        self.track_edits(false);
+        if let Some(rows) = self.history.undo().cloned() {
+            self.show_rows(&rows);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        self.track_edits(false);
+        if let Some(rows) = self.history.redo().cloned() {
+            self.show_rows(&rows);
+        }
+    }
+
+    /// Puts an earlier (or later) version of the list on screen.
+    fn show_rows(&mut self, rows: &[crate::layout::RowLayout]) {
+        restore_rows(rows, self);
+        // The selection is by position, which may now be another row.
+        self.select_only(None);
+        self.load_shown();
+        // What's shown can differ from `rows` (a signal that a re-run
+        // took away); that isn't an edit by the user.
+        self.history.start_from(capture_rows(&self.list));
+    }
+
+    /// The selected signals, top to bottom. A selected group header stands
+    /// for every signal in the group.
+    pub fn selected_signals(&self) -> Vec<SignalId> {
+        let mut ids = Vec::new();
+        for (index, item) in self.list.items().iter().enumerate() {
+            let whole = self.is_selected(RowRef::top(index));
+            match item {
+                Item::Signal(signal) if whole => ids.push(signal.id),
+                Item::Group(group) => {
+                    for (child, signal) in group.signals.iter().enumerate() {
+                        if whole || self.is_selected(RowRef { item: index, child: Some(child) }) {
+                            ids.push(signal.id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        ids
+    }
+
+    /// Whether signal `id` has numbers to plot: buses and reals do, enums
+    /// and single bits don't.
+    pub fn is_numeric(&self, id: SignalId) -> bool {
+        self.wave.as_ref().is_some_and(|wave| match wave.signal(id).kind {
+            SignalKind::Logic { width } => width > 1,
+            SignalKind::Real => true,
+            SignalKind::Text => false,
+        })
+    }
+
+    /// Changes every selected signal with `edit`.
+    fn edit_selected(&mut self, edit: impl Fn(&mut DisplayedSignal)) {
+        let ids = self.selected_signals();
+        self.list.signals_mut().filter(|signal| ids.contains(&signal.id)).for_each(edit);
+    }
+
+    /// Sets the radix of the selected signals (single bits don't have one).
+    pub fn set_radix(&mut self, radix: Radix) {
+        self.edit_selected(|signal| {
+            if !signal.is_bit {
+                signal.radix = radix;
+            }
+        });
+    }
+
+    pub fn set_colour(&mut self, colour: WaveColour) {
+        self.edit_selected(|signal| signal.colour = colour);
+    }
+
+    /// Turns the line-graph display on or off for the selected signals
+    /// that have numbers.
+    pub fn set_analog(&mut self, analog: bool) {
+        let numeric: Vec<SignalId> = self.selected_signals().into_iter().filter(|&id| self.is_numeric(id)).collect();
+        self.edit_selected(|signal| {
+            if numeric.contains(&signal.id) {
+                signal.analog = analog;
+            }
+        });
     }
 
     /// Removes a row (a group header removes the whole group).
@@ -916,5 +1069,95 @@ mod tests {
         assert!(state.wave.is_none(), "the old waveform is dropped straight away");
         wait_until(&mut state, &woken, |s| s.wave.is_some());
         assert_eq!(state.path(), Some(fixture("resolution_tb.fst")));
+    }
+
+    fn labels(state: &WaveState) -> Vec<String> {
+        state.list.signals().map(|signal| signal.label.clone()).collect()
+    }
+
+    #[test]
+    fn every_kind_of_edit_can_be_undone() {
+        let mut state = types_with(&["types_tb.sl", "types_tb.bus8", "types_tb.snum"]);
+        state.track_edits(false);
+        let before = capture_rows(&state.list);
+
+        state.selection = vec![RowRef::top(1), RowRef::top(2)];
+        state.set_radix(Radix::Octal);
+        state.track_edits(false);
+        state.group_selection();
+        state.track_edits(false);
+        state.remove(RowRef::top(0));
+        assert_eq!(state.list.signals().count(), 2);
+
+        // The removal wasn't noted yet; undo does that first.
+        state.undo();
+        assert_eq!(state.list.signals().count(), 3);
+        state.undo();
+        state.undo();
+        assert_eq!(capture_rows(&state.list), before);
+        state.redo();
+        assert_eq!(state.list.signals().filter(|signal| signal.radix == Radix::Octal).count(), 2);
+    }
+
+    #[test]
+    fn a_typed_name_is_one_undo_step() {
+        let mut state = types_with(&["types_tb.sl"]);
+        state.track_edits(false);
+        for name in ["c", "cl", "clk"] {
+            state.list.signal_mut(RowRef::top(0)).unwrap().label = name.to_string();
+            state.track_edits(true);
+        }
+        state.track_edits(false);
+        state.undo();
+        assert_eq!(labels(&state), ["sl"]);
+        state.redo();
+        assert_eq!(labels(&state), ["clk"]);
+    }
+
+    #[test]
+    fn undo_still_works_after_a_reload() {
+        let mut state = types_with(&["types_tb.sl", "types_tb.bus8"]);
+        state.track_edits(false);
+        state.remove(RowRef::top(0));
+        state.track_edits(false);
+        let (wake, woken) = waker();
+        state.reload(wake);
+        wait_until(&mut state, &woken, |state| state.wave.is_some());
+        state.undo();
+        assert_eq!(labels(&state), ["sl", "bus8"]);
+    }
+
+    #[test]
+    fn display_options_apply_to_the_whole_selection() {
+        let mut state = types_with(&["types_tb.sl", "types_tb.bus8", "types_tb.snum", "types_tb.state"]);
+        state.selection = vec![RowRef::top(1), RowRef::top(2)];
+        state.group_selection();
+        // The group's header is selected now, and stands for its signals.
+        assert_eq!(state.selected_signals().len(), 2);
+        state.toggle_selected(RowRef::top(0));
+        state.set_colour(WaveColour::Pink);
+        state.set_analog(true);
+        state.set_radix(Radix::Octal);
+        let shown: Vec<_> = state.list.signals().map(|s| (s.label.as_str(), s.colour, s.analog)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("sl", WaveColour::Pink, false), // a single bit has nothing to plot
+                ("bus8", WaveColour::Pink, true),
+                ("snum", WaveColour::Pink, true),
+                ("state", WaveColour::Default, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn columns_always_leave_room_for_the_waves() {
+        let wide = ColumnWidths { names: 900.0, values: 400.0 }.fitted(800.0);
+        assert!(wide.names + wide.values <= 650.0, "{wide:?}");
+        let tiny = ColumnWidths { names: 0.0, values: 0.0 }.fitted(800.0);
+        assert!(tiny.names > 0.0 && tiny.values > 0.0);
+        // Absurdly little room doesn't crash.
+        let _ = ColumnWidths::default().fitted(10.0);
+        assert_eq!(ColumnWidths::default().fitted(1000.0), ColumnWidths::default());
     }
 }

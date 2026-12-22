@@ -11,25 +11,23 @@ use studio_core::{Radix, SimTime, Value, format_value};
 use wave::{Bucket, PortDirection, ScopeId, ScopeKind, SignalId, SignalKind, Waveform};
 
 use crate::analog::Scale;
+use crate::icons::{Icon, IconButton};
 use crate::cursors::{CursorLine, Cursors, frequency_text, line_to_grab, snap};
 use crate::row_layout::RowLayout;
 use crate::session::LogStyle;
 use crate::state::{AppState, MainTab, MessageTab};
 use crate::timeline::Timeline;
 use crate::wave_list::{Drop, RowKind, RowRef};
-use crate::wave_state::{DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
+use crate::wave_state::{ColumnEdge, ColumnWidths, DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
 use crate::wave_style::{Level, Look, Palette, Style, WaveColour, level_of, style_of};
 
-/// Width of the signal names column.
-const NAMES_WIDTH: f32 = 180.0;
 /// Room for the port/signal mark before each name.
 const ICON_WIDTH: f32 = 16.0;
-/// Width of the column showing each signal's value at the cursor.
-const VALUES_WIDTH: f32 = 110.0;
 /// A click this close (in pixels) to an edge puts the cursor on the edge.
 const SNAP_PIXELS: f32 = 6.0;
 /// Pressing this close (in pixels) to a cursor or marker grabs it.
 const GRAB_PIXELS: f32 = 5.0;
+const SCROLL_BAR_WIDTH: f32 = 10.0;
 const RULER_HEIGHT: f32 = 24.0;
 const ROW_HEIGHT: f32 = 24.0;
 /// An analog row is three digital rows tall.
@@ -60,6 +58,7 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
     if !to_add.is_empty() {
         state.waves.add(&to_add, wake);
     }
+    state.waves.track_edits(ui.ctx().text_edit_focused());
     if let Some(path) = state.waves.go_to_declaration.take() {
         state.go_to_declaration(&path);
     }
@@ -153,121 +152,206 @@ fn waker(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
     move || ctx.request_repaint()
 }
 
+/// The row of tools above the waves. With several signals selected, the
+/// part that works on one signal makes way for what can be done to all.
 fn toolbar(ui: &mut egui::Ui, waves: &mut WaveState) {
-    ui.horizontal(|ui| {
-        match waves.path() {
-            Some(path) => {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                ui.label(RichText::new(name).strong()).on_hover_text(path.display().to_string());
-            }
-            None => {
-                ui.weak("No waveform");
-            }
-        }
+    // Wraps onto a second line in a narrow window, rather than cutting
+    // tools off.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
         let has_wave = waves.wave.is_some();
+        if tool(ui, waves.can_undo(), Icon::Undo, "Undo", "Undo the last change to the signal list (Ctrl+Z)") {
+            waves.undo();
+        }
+        if tool(ui, waves.can_redo(), Icon::Redo, "Redo", "Redo (Ctrl+Y)") {
+            waves.redo();
+        }
         ui.separator();
-        if ui
-            .add_enabled(has_wave, egui::Button::new("Fit"))
-            .on_hover_text("Show the whole run (F)")
-            .clicked()
-        {
+        if tool(ui, has_wave, Icon::Fit, "Fit", "Show the whole run (F)") {
             waves.needs_fit = true;
         }
-        if ui.add_enabled(has_wave, egui::Button::new("+")).on_hover_text("Zoom in (Ctrl+scroll)").clicked() {
+        if tool(ui, has_wave, Icon::ZoomIn, "Zoom in", "Zoom in (+, or Ctrl+wheel over the waves)") {
             waves.zoom_request = Some(2.0);
         }
-        if ui.add_enabled(has_wave, egui::Button::new("−")).on_hover_text("Zoom out (Ctrl+scroll)").clicked() {
+        if tool(ui, has_wave, Icon::ZoomOut, "Zoom out", "Zoom out (−, or Ctrl+wheel over the waves)") {
             waves.zoom_request = Some(0.5);
         }
-        if ui
-            .add_enabled(has_wave, egui::Button::new("Reload"))
-            .on_hover_text("Read the file again, keeping signals, zoom and cursors (happens by itself when it changes)")
-            .clicked()
-        {
-            waves.reload(waker(ui.ctx()));
-        }
-        if ui
-            .add_enabled(has_wave && waves.picture_file.is_none(), egui::Button::new("Save image…"))
-            .on_hover_text("Save the names, values and waves as they are on screen, as a PNG picture")
-            .clicked()
-        {
-            let suggested = waves
-                .path()
-                .and_then(|path| path.file_stem().map(|stem| format!("{}.png", stem.to_string_lossy())))
-                .unwrap_or_else(|| "waves.png".to_string());
-            if let Some(file) = rfd::FileDialog::new()
-                .set_title("Save the wave view as a picture")
-                .add_filter("PNG picture", &["png"])
-                .set_file_name(suggested)
-                .save_file()
-            {
-                waves.picture_file = Some(file);
-                // The picture arrives in a later frame (see `save_picture`).
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-            }
-        }
-        if waves.is_opening() {
-            ui.spinner();
-            ui.label("Opening…");
-        }
-        if !waves.missing_signals.is_empty() {
-            let count = waves.missing_signals.len();
-            ui.colored_label(ui.visuals().warn_fg_color, format!("{count} saved signal(s) not in this waveform"))
-                .on_hover_text(waves.missing_signals.join("\n"));
-        }
-        if let Some((done, total)) = waves.loading_progress() {
-            ui.spinner();
-            ui.label(format!("Loading signals {done}/{total}"));
-        }
         ui.separator();
-        navigation_controls(ui, waves);
-        if let Some(time) = &waves.hover_time {
+        let count = waves.selected_signals().len();
+        if count > 1 {
+            // Instead of the file tools too, so the row doesn't grow (and
+            // the waves don't move) when a second signal is selected.
+            selection_tools(ui, waves, count);
+        } else {
+            navigation_tools(ui, waves);
             ui.separator();
-            ui.monospace(time);
+            file_tools(ui, waves);
         }
     });
 }
 
-/// Next/previous edge and find-value controls, for the selected signal.
-fn navigation_controls(ui: &mut egui::Ui, waves: &mut WaveState) {
-    let selected = waves.wave.is_some() && waves.selected.is_some();
-    let hint = "Select a signal first (click its row)";
-    if ui
-        .add_enabled(selected, egui::Button::new("Prev edge"))
-        .on_hover_text("Cursor to the selected signal's previous change (Left arrow)")
+/// An icon button; true when clicked.
+fn tool(ui: &mut egui::Ui, enabled: bool, icon: Icon, name: &str, hint: &str) -> bool {
+    ui.add_enabled(enabled, IconButton::new(icon, name).icon_only())
+        .on_hover_text(hint)
         .on_disabled_hover_text(hint)
         .clicked()
-    {
+}
+
+/// What can be done to several selected signals at once.
+fn selection_tools(ui: &mut egui::Ui, waves: &mut WaveState, count: usize) {
+    // Tinted, so it's clear these tools act on the selection.
+    let tint = egui::Frame::new()
+        .fill(ui.visuals().selection.bg_fill)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(6, 1));
+    tint.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(format!("{count} signals"));
+            ui.menu_button("Radix", |ui| radix_choices(ui, waves));
+            ui.menu_button("Colour", |ui| colour_choices(ui, waves));
+            ui.menu_button("Display", |ui| {
+                if ui.button("Digital").clicked() {
+                    waves.set_analog(false);
+                    ui.close();
+                }
+                if ui.button("Analog").on_hover_text("Draw buses and reals as line graphs").clicked() {
+                    waves.set_analog(true);
+                    ui.close();
+                }
+            });
+            if ui.button("Group").on_hover_text("Ctrl+G").clicked() {
+                waves.group_selection();
+            }
+            if ui.button("Remove").on_hover_text("Delete").clicked() {
+                waves.remove_selection();
+            }
+            if ui.button("Deselect").on_hover_text("Esc").clicked() {
+                waves.select_only(None);
+            }
+        });
+    });
+}
+
+/// Sets the radix of the selected signals. The one they all have now, if
+/// they agree, is marked.
+fn radix_choices(ui: &mut egui::Ui, waves: &mut WaveState) {
+    let ids = waves.selected_signals();
+    let now: Vec<Radix> =
+        waves.list.signals().filter(|s| ids.contains(&s.id) && !s.is_bit).map(|signal| signal.radix).collect();
+    for radix in Radix::ALL {
+        let marked = !now.is_empty() && now.iter().all(|&r| r == radix);
+        if ui.radio(marked, radix.name()).clicked() {
+            waves.set_radix(radix);
+            ui.close();
+        }
+    }
+}
+
+/// Sets the colour of the selected signals.
+fn colour_choices(ui: &mut egui::Ui, waves: &mut WaveState) {
+    let ids = waves.selected_signals();
+    let now: Vec<WaveColour> = waves.list.signals().filter(|s| ids.contains(&s.id)).map(|signal| signal.colour).collect();
+    let dark = ui.visuals().dark_mode;
+    for colour in WaveColour::ALL {
+        let marked = !now.is_empty() && now.iter().all(|&c| c == colour);
+        let shown = colour.colour(dark).unwrap_or(Palette::for_theme(dark).strong);
+        if ui.radio(marked, RichText::new(colour.name()).color(shown)).clicked() {
+            waves.set_colour(colour);
+            ui.close();
+        }
+    }
+}
+
+/// Stepping between edges, finding values, and the radix of the selected
+/// signal.
+fn navigation_tools(ui: &mut egui::Ui, waves: &mut WaveState) {
+    let signal = waves.selected.and_then(|row| waves.list.signal(row));
+    let selected = signal.is_some();
+    let radix = signal.filter(|signal| !signal.is_bit && waves.is_numeric(signal.id)).map(|signal| signal.radix);
+    let needs_signal = |hint: &str| if selected { hint.to_string() } else { "Select a signal first (click its row)".to_string() };
+
+    let hint = needs_signal("To the selected signal's previous change (Left arrow)");
+    if tool(ui, selected, Icon::PreviousEdge, "Previous edge", &hint) {
         let _ = waves.step_edge(false);
     }
-    if ui
-        .add_enabled(selected, egui::Button::new("Next edge"))
-        .on_hover_text("Cursor to the selected signal's next change (Right arrow)")
-        .on_disabled_hover_text(hint)
-        .clicked()
-    {
+    let hint = needs_signal("To the selected signal's next change (Right arrow)");
+    if tool(ui, selected, Icon::NextEdge, "Next edge", &hint) {
         let _ = waves.step_edge(true);
     }
-    ui.separator();
-    let field = ui.add_enabled(
-        selected,
-        egui::TextEdit::singleline(&mut waves.find_text)
-            .hint_text("find value")
-            .desired_width(90.0),
-    );
-    let field = field.on_hover_text(
-        "A value of the selected signal, in its radix (A5 on a hex bus), or with a prefix \
-         (0x1F, 0b0101), a letter for every bit (X, U, Z), or an enum name (idle). Enter finds the next.",
-    );
-    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if ui.add_enabled(selected, egui::Button::new("Prev")).on_disabled_hover_text(hint).clicked() {
+    ui.add_space(4.0);
+    let field = ui
+        .add_enabled(
+            selected,
+            egui::TextEdit::singleline(&mut waves.find_text)
+                .hint_text(if selected { "Find value" } else { "Select a signal" })
+                .margin(egui::Margin::symmetric(8, 5))
+                .desired_width(100.0),
+        )
+        .on_hover_text(
+            "A value of the selected signal, in its radix (A5 on a hex bus), or with a prefix \
+             (0x1F, 0b0101), a letter for every bit (X, U, Z), or an enum name (idle). Enter finds the next.",
+        );
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if tool(ui, selected, Icon::Previous, "Find previous", &needs_signal("Previous time it has this value")) {
         let _ = waves.find_value(false);
     }
-    if ui.add_enabled(selected, egui::Button::new("Next")).on_disabled_hover_text(hint).clicked() || (enter && selected) {
+    if tool(ui, selected, Icon::Next, "Find next", &needs_signal("Next time it has this value (Enter)")) || (entered && selected) {
         let _ = waves.find_value(true);
+    }
+    if entered {
+        // Enter again finds the one after.
+        field.request_focus();
+    }
+    if let Some(radix) = radix {
+        ui.menu_button(radix.name(), |ui| radix_choices(ui, waves)).response.on_hover_text("Radix of the selected signal");
     }
     if let Some(message) = &waves.find_message {
         ui.colored_label(ui.visuals().warn_fg_color, message);
+    }
+}
+
+/// Reload and Save image, and what's going on with the file.
+fn file_tools(ui: &mut egui::Ui, waves: &mut WaveState) {
+    let has_wave = waves.wave.is_some();
+    let hint = "Read the file again, keeping signals, zoom and cursors (happens by itself when it changes)";
+    if tool(ui, has_wave, Icon::Reload, "Reload", hint) {
+        waves.reload(waker(ui.ctx()));
+    }
+    let hint = "Save image: the names, values and waves as they are on screen, as a PNG picture";
+    if tool(ui, has_wave && waves.picture_file.is_none(), Icon::Picture, "Save image", hint) {
+        ask_for_picture_file(ui.ctx(), waves);
+    }
+    if waves.is_opening() {
+        ui.spinner();
+        ui.label("Opening…");
+    }
+    if let Some((done, total)) = waves.loading_progress() {
+        ui.spinner();
+        ui.label(format!("Loading signals {done}/{total}"));
+    }
+    if !waves.missing_signals.is_empty() {
+        let count = waves.missing_signals.len();
+        ui.colored_label(ui.visuals().warn_fg_color, format!("{count} saved signal(s) not in this waveform"))
+            .on_hover_text(waves.missing_signals.join("\n"));
+    }
+}
+
+/// Asks where to save a picture of the waves, then asks egui for the
+/// screenshot, which arrives in a later frame (see `save_picture`).
+fn ask_for_picture_file(ctx: &egui::Context, waves: &mut WaveState) {
+    let suggested = waves
+        .path()
+        .and_then(|path| path.file_stem().map(|stem| format!("{}.png", stem.to_string_lossy())))
+        .unwrap_or_else(|| "waves.png".to_string());
+    if let Some(file) = rfd::FileDialog::new()
+        .set_title("Save the wave view as a picture")
+        .add_filter("PNG picture", &["png"])
+        .set_file_name(suggested)
+        .save_file()
+    {
+        waves.picture_file = Some(file);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
     }
 }
 
@@ -404,6 +488,15 @@ fn signal_entry(
     if response.double_clicked() {
         to_add.push(id);
     }
+    response.context_menu(|ui| {
+        // Of a selected signal: all the selected ones.
+        let ids = if selected { selection.clone() } else { vec![id] };
+        let text = if ids.len() == 1 { "Add to waves".to_string() } else { format!("Add {} signals to waves", ids.len()) };
+        if ui.button(text).clicked() {
+            to_add.extend(ids);
+            ui.close();
+        }
+    });
 }
 
 /// Updates the tree selection for a click on `id`: Ctrl toggles it,
@@ -450,15 +543,97 @@ struct Columns {
 }
 
 impl Columns {
-    fn of(rect: Rect) -> Columns {
-        let names_right = rect.left() + NAMES_WIDTH;
-        let values_right = names_right + VALUES_WIDTH;
+    fn of(rect: Rect, widths: ColumnWidths) -> Columns {
+        let widths = widths.fitted(rect.width());
+        let names_right = rect.left() + widths.names;
+        let values_right = names_right + widths.values;
         Columns {
             names: Rect::from_min_max(rect.min, Pos2::new(names_right, rect.bottom())),
             values: Rect::from_min_max(Pos2::new(names_right, rect.top()), Pos2::new(values_right, rect.bottom())),
             waves: Rect::from_min_max(Pos2::new(values_right, rect.top()), rect.max),
         }
     }
+
+    /// The column edge close enough to `x` to grab. Less far into the
+    /// waves, so a cursor at time zero can still be grabbed.
+    fn edge_at(&self, x: f32) -> Option<ColumnEdge> {
+        if (-4.0..=4.0).contains(&(x - self.names.right())) {
+            Some(ColumnEdge::Names)
+        } else if (-4.0..=2.0).contains(&(x - self.values.right())) {
+            Some(ColumnEdge::Values)
+        } else {
+            None
+        }
+    }
+}
+
+/// Dragging a column's right-hand edge changes its width; double-clicking
+/// the names' edge fits the longest name. Returns true while the mouse is
+/// busy with an edge, so nothing else reacts to it.
+fn resize_columns(ui: &egui::Ui, response: &egui::Response, waves: &mut WaveState, columns: &Columns) -> bool {
+    let hovered = response.hover_pos().and_then(|p| columns.edge_at(p.x)).filter(|_| waves.dragging.is_none());
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        waves.column_drag = ui.input(|i| i.pointer.press_origin()).and_then(|p| columns.edge_at(p.x));
+    }
+    if let (Some(edge), Some(p)) = (waves.column_drag, response.interact_pointer_pos()) {
+        let from_left = p.x - columns.names.left();
+        let mut widths = ColumnWidths { names: columns.names.width(), values: columns.values.width() };
+        match edge {
+            ColumnEdge::Names => widths.names = from_left,
+            ColumnEdge::Values => widths.values = from_left - widths.names,
+        }
+        waves.columns = widths.fitted(columns.waves.right() - columns.names.left());
+    }
+    if response.double_clicked() && hovered == Some(ColumnEdge::Names) {
+        waves.columns.names = widest_name(ui, waves);
+    }
+    let busy = hovered.is_some() || waves.column_drag.is_some();
+    if busy {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+    }
+    if response.drag_stopped() {
+        waves.column_drag = None;
+    }
+    busy
+}
+
+/// How wide the names column must be to show every name in full.
+fn widest_name(ui: &egui::Ui, waves: &WaveState) -> f32 {
+    let widest = waves.list.signals().map(|signal| {
+        let text = ui.painter().layout_no_wrap(signal.label.clone(), FontId::proportional(14.0), Color32::WHITE);
+        text.size().x
+    });
+    // Room for the mark, the deepest indent (a bit of a bus in a group)
+    // and a little space.
+    widest.fold(0.0, f32::max) + ICON_WIDTH + 2.0 * GROUP_INDENT + 14.0
+}
+
+/// A scroll bar at the right, when there are more rows than fit. Returns
+/// how much width it takes.
+fn row_scroll_bar(ui: &mut egui::Ui, waves: &mut WaveState, rect: Rect) -> f32 {
+    let content = row_layout(waves).total();
+    let track = Rect::from_min_max(Pos2::new(rect.right() - SCROLL_BAR_WIDTH, rect.top() + RULER_HEIGHT), rect.max);
+    let furthest = (content - track.height()).max(0.0);
+    waves.row_scroll = waves.row_scroll.clamp(0.0, furthest);
+    if furthest == 0.0 || track.height() <= 0.0 {
+        return 0.0;
+    }
+    let handle_height = (track.height() * track.height() / content).max(24.0).min(track.height());
+    let travel = (track.height() - handle_height).max(1.0);
+    let response = ui.interact(track, ui.id().with("wave rows scroll bar"), Sense::click_and_drag());
+    if response.dragged() {
+        waves.row_scroll += response.drag_delta().y * furthest / travel;
+    } else if response.clicked()
+        && let Some(p) = response.interact_pointer_pos()
+    {
+        waves.row_scroll = (p.y - track.top() - handle_height / 2.0) * furthest / travel;
+    }
+    waves.row_scroll = waves.row_scroll.clamp(0.0, furthest);
+    let top = track.top() + waves.row_scroll / furthest * travel;
+    let handle = Rect::from_min_size(Pos2::new(track.left() + 2.0, top), Vec2::new(SCROLL_BAR_WIDTH - 4.0, handle_height));
+    let strength = if response.hovered() || response.dragged() { 0.8 } else { 0.45 };
+    ui.painter().rect_filled(handle, 3.0, ui.visuals().weak_text_color().gamma_multiply(strength));
+    SCROLL_BAR_WIDTH
 }
 
 /// The names column, values column, ruler and waves. Returns signals
@@ -472,7 +647,9 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     let palette = Palette::for_theme(visuals.dark_mode);
     painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
 
-    let columns = Columns::of(rect);
+    let bar_width = row_scroll_bar(ui, waves, rect);
+    let rect = Rect::from_min_max(rect.min, Pos2::new(rect.right() - bar_width, rect.bottom()));
+    let columns = Columns::of(rect, waves.columns);
     let width = columns.waves.width().max(1.0);
     if waves.needs_fit {
         if let Some(wave) = &waves.wave {
@@ -492,7 +669,7 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
             waves.timeline.centre_on(time, width);
         }
     }
-    handle_mouse_and_keys(ui, &response, waves, &columns);
+    handle_mouse(ui, &response, waves, &columns);
 
     draw_ruler(&painter, &visuals, &waves.timeline, columns.waves);
     let rows_top = rect.top() + RULER_HEIGHT;
@@ -501,13 +678,15 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     for x in [columns.names.right(), columns.values.right()] {
         painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], divider);
     }
-    painter.text(
-        Pos2::new(columns.values.left() + 6.0, rect.top() + 4.0),
-        Align2::LEFT_TOP,
-        "at cursor",
-        FontId::proportional(11.0),
-        visuals.weak_text_color(),
-    );
+    for (column, title) in [(columns.names, "Name"), (columns.values, "At A")] {
+        painter.with_clip_rect(column.intersect(rect)).text(
+            Pos2::new(column.left() + 6.0, rect.top() + RULER_HEIGHT / 2.0),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(12.0),
+            visuals.weak_text_color(),
+        );
+    }
 
     if waves.list.is_empty() {
         painter.text(
@@ -652,12 +831,12 @@ pub fn cursor_bar(ui: &mut egui::Ui, waves: &mut WaveState) {
     let time_text = move |time: SimTime| timeline.format_time(time.femtoseconds as f64, TICK_SPACING);
     ui.horizontal(|ui| {
         match waves.cursors.primary {
-            Some(time) => ui.label(RichText::new(format!("Cursor {}", time_text(time))).color(primary_cursor(ui.visuals()))),
-            None => ui.weak("Click the waves to place a cursor (Shift+click for a second one)"),
+            Some(time) => ui.label(RichText::new(format!("A {}", time_text(time))).color(primary_cursor(ui.visuals()))),
+            None => ui.weak("Click the waves to place cursor A, Shift+click for B"),
         };
         if let Some(time) = waves.cursors.secondary {
             ui.separator();
-            ui.label(RichText::new(format!("Cursor 2 {}", time_text(time))).color(secondary_cursor(ui.visuals())));
+            ui.label(RichText::new(format!("B {}", time_text(time))).color(secondary_cursor(ui.visuals())));
         }
         if let Some(delta) = waves.cursors.delta() {
             ui.separator();
@@ -677,6 +856,10 @@ pub fn cursor_bar(ui: &mut egui::Ui, waves: &mut WaveState) {
         ui.add_enabled_ui(count > 0, |ui| {
             ui.menu_button(format!("Markers ({count})"), |ui| markers_menu(ui, waves));
         });
+        if let Some(time) = &waves.hover_time {
+            ui.separator();
+            ui.weak(format!("Mouse {time}"));
+        }
     });
 }
 
@@ -847,7 +1030,7 @@ fn row_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
         waves.selected = Some(waves.list.add_group_before(selected));
         ui.close();
     }
-    if ui.add_enabled(waves.cursors.secondary.is_some(), egui::Button::new("Clear second cursor")).clicked() {
+    if ui.add_enabled(waves.cursors.secondary.is_some(), egui::Button::new("Clear cursor B")).clicked() {
         waves.cursors.secondary = None;
         ui.close();
     }
@@ -857,6 +1040,8 @@ fn row_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
 fn several_rows_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
     let count = waves.selection.len();
     ui.weak(format!("{count} rows selected"));
+    ui.menu_button("Radix", |ui| radix_choices(ui, waves));
+    ui.menu_button("Colour", |ui| colour_choices(ui, waves));
     if ui.button(format!("Group {count} selected")).on_hover_text("Ctrl+G").clicked() {
         waves.group_selection();
         ui.close();
@@ -871,14 +1056,7 @@ fn several_rows_menu(ui: &mut egui::Ui, waves: &mut WaveState) {
 fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     let bits_shown = waves.bits_shown(row);
     // Buses and reals have numbers to plot; enums and single bits don't.
-    let numeric = match (&waves.wave, waves.list.signal(row)) {
-        (Some(wave), Some(signal)) => match wave.signal(signal.id).kind {
-            SignalKind::Logic { width } => width > 1,
-            SignalKind::Real => true,
-            SignalKind::Text => false,
-        },
-        _ => false,
-    };
+    let numeric = waves.list.signal(row).is_some_and(|signal| waves.is_numeric(signal.id));
     let Some(signal) = waves.list.signal_mut(row) else { return };
     ui.label("Name:");
     ui.text_edit_singleline(&mut signal.label);
@@ -889,28 +1067,17 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     ui.separator();
     // Radix only matters for buses; enums, reals and single bits show
     // their values as they are.
-    if !signal.is_bit {
-        ui.menu_button(format!("Radix: {}", signal.radix.name()), |ui| {
-            for radix in Radix::ALL {
-                if ui.radio_value(&mut signal.radix, radix, radix.name()).clicked() {
-                    ui.close();
-                }
-            }
-        });
-    }
+    let (radix, colour, is_bit, path) = (signal.radix, signal.colour, signal.is_bit, signal.path.clone());
     if numeric {
         ui.checkbox(&mut signal.analog, "Analog display")
             .on_hover_text("Draw the value as a line graph (using the radix's signed/unsigned)");
     }
-    ui.menu_button(format!("Colour: {}", signal.colour.name()), |ui| {
-        for colour in WaveColour::ALL {
-            if ui.radio_value(&mut signal.colour, colour, colour.name()).clicked() {
-                ui.close();
-            }
-        }
-    });
+    if !is_bit {
+        ui.menu_button(format!("Radix: {}", radix.name()), |ui| radix_choices(ui, waves));
+    }
+    ui.menu_button(format!("Colour: {}", colour.name()), |ui| colour_choices(ui, waves));
     if ui.button("Go to declaration").on_hover_text("Open the source file where it's declared").clicked() {
-        waves.go_to_declaration = Some(signal.path.clone());
+        waves.go_to_declaration = Some(path);
         ui.close();
     }
     if let Some(shown) = bits_shown {
@@ -926,9 +1093,15 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     }
 }
 
-fn handle_mouse_and_keys(ui: &egui::Ui, response: &egui::Response, waves: &mut WaveState, columns: &Columns) {
+fn handle_mouse(ui: &egui::Ui, response: &egui::Response, waves: &mut WaveState, columns: &Columns) {
     let wave_area = columns.waves;
     let pointer = response.hover_pos();
+    scroll_and_zoom(ui, waves, columns, pointer);
+    if resize_columns(ui, response, waves, columns) {
+        waves.hover_time = None;
+        waves.hover_snap = None;
+        return;
+    }
     waves.hover_time = pointer
         .filter(|p| wave_area.contains(*p))
         .map(|p| waves.timeline.time_at(p.x - wave_area.left()))
@@ -950,22 +1123,13 @@ fn handle_mouse_and_keys(ui: &egui::Ui, response: &egui::Response, waves: &mut W
         }
     }
 
-    let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
-    if let Some(p) = pointer {
-        if wave_area.contains(p) {
-            // Ctrl+scroll (or a pinch) zooms around the mouse; plain
-            // scrolling moves along in time.
-            if zoom != 1.0 {
-                waves.timeline.zoom(f64::from(zoom), p.x - wave_area.left());
-            } else if scroll != Vec2::ZERO {
-                waves.timeline.pan(-(scroll.x + scroll.y) * PAN_PER_SCROLL_PIXEL);
-            }
-        } else if scroll.y != 0.0 {
-            // Over the names and values, scrolling moves up and down the list.
-            let content = row_layout(waves).total();
-            let visible = columns.names.height() - RULER_HEIGHT;
-            waves.row_scroll = (waves.row_scroll - scroll.y).clamp(0.0, (content - visible).max(0.0));
-        }
+    // Names may be cut off, and different signals can share one: the full
+    // path shows on hover.
+    if let Some(p) = pointer.filter(|p| columns.names.contains(*p))
+        && let Some(signal) = row_at(waves, columns, p.y).and_then(|row| waves.list.signal(row))
+        && waves.row_drag.is_none()
+    {
+        response.clone().on_hover_text_at_pointer(&signal.path);
     }
 
     drag_rows(ui, response, waves, columns);
@@ -1017,36 +1181,26 @@ fn handle_mouse_and_keys(ui: &egui::Ui, response: &egui::Response, waves: &mut W
         }
     }
     response.context_menu(|ui| row_menu(ui, waves));
+}
 
-    if response.hovered() || response.has_focus() {
-        let (fit, delete, marker, left, right, group) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::F),
-                i.key_pressed(egui::Key::Delete),
-                i.key_pressed(egui::Key::M) && !i.modifiers.command,
-                i.key_pressed(egui::Key::ArrowLeft),
-                i.key_pressed(egui::Key::ArrowRight),
-                i.modifiers.command && i.key_pressed(egui::Key::G),
-            )
-        });
-        if group {
-            waves.group_selection();
+/// The mouse wheel: plain, it scrolls the list of signals; with Shift it
+/// moves in time; with Ctrl it zooms around the mouse. A touchpad's
+/// sideways scroll and pinch do the last two as well.
+fn scroll_and_zoom(ui: &egui::Ui, waves: &mut WaveState, columns: &Columns, pointer: Option<Pos2>) {
+    let Some(p) = pointer else { return };
+    let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
+    if zoom != 1.0 {
+        if columns.waves.contains(p) {
+            waves.timeline.zoom(f64::from(zoom), p.x - columns.waves.left());
         }
-        if left {
-            let _ = waves.step_edge(false);
-        }
-        if right {
-            let _ = waves.step_edge(true);
-        }
-        if fit {
-            waves.needs_fit = true;
-        }
-        if delete {
-            waves.remove_selection();
-        }
-        if marker && let Some(time) = waves.cursors.primary {
-            waves.cursors.add_marker(time);
-        }
+        return;
+    }
+    if scroll.x != 0.0 {
+        waves.timeline.pan(-scroll.x * PAN_PER_SCROLL_PIXEL);
+    }
+    if scroll.y != 0.0 {
+        let furthest = (row_layout(waves).total() - (columns.names.height() - RULER_HEIGHT)).max(0.0);
+        waves.row_scroll = (waves.row_scroll - scroll.y).clamp(0.0, furthest);
     }
 }
 
@@ -1464,5 +1618,135 @@ mod tests {
         assert_eq!(texts_to_try(&logic("XXXX0101"), Radix::Hex), ["X5"], "a whole-digit X is clear enough");
         assert_eq!(texts_to_try(&logic("10100101"), Radix::Hex), ["A5"]);
         assert_eq!(texts_to_try(&logic("01X1"), Radix::Unsigned), ["01X1", "?"]);
+    }
+
+    /// Draws the Waves tab in a pretend window, one frame per call, with
+    /// exactly the mouse events given.
+    struct Window {
+        ctx: egui::Context,
+        state: AppState,
+        time: f64,
+    }
+
+    impl Window {
+        /// Eight signals in a window too low to show them all.
+        fn new() -> Window {
+            let mut window = Window { ctx: egui::Context::default(), state: crate::test_support::state_with_waves(8), time: 0.0 };
+            for _ in 0..3 {
+                window.frame(vec![]);
+            }
+            window
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(650.0, 200.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let state = &mut self.state;
+            let mut output = self.ctx.run_ui(input, |ui| waves_tab(ui, state));
+            output.textures_delta.clear();
+        }
+
+        /// The wave canvas: names, values, ruler and waves.
+        fn canvas(&self) -> Rect {
+            self.ctx.data(|data| data.get_temp::<Rect>(canvas_id())).expect("drawn")
+        }
+
+        fn wheel(&mut self, at: Pos2, amount: f32, modifiers: egui::Modifiers) {
+            self.frame(vec![egui::Event::PointerMoved(at), egui::Event::ModifiersChanged(modifiers)]);
+            self.frame(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: Vec2::new(0.0, amount),
+                phase: egui::TouchPhase::Move,
+                modifiers,
+            }]);
+            for _ in 0..30 {
+                self.frame(vec![]); // egui spreads a wheel notch over some frames
+            }
+        }
+
+        fn drag(&mut self, from: Pos2, to: Pos2) {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(from)]);
+            self.frame(vec![button(from, true)]);
+            for step in 1..=10 {
+                self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (step as f32 / 10.0))]);
+            }
+            self.frame(vec![button(to, false)]);
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_zooms_and_moves_in_time() {
+        let mut window = Window::new();
+        let over_waves = window.canvas().right_center() - Vec2::new(200.0, 0.0);
+
+        let before = window.state.waves.timeline;
+        window.wheel(over_waves, -1.0, egui::Modifiers::NONE);
+        assert!(window.state.waves.row_scroll > 0.0, "plain: down the list");
+        assert_eq!(window.state.waves.timeline, before);
+
+        window.wheel(over_waves, -1.0, egui::Modifiers::SHIFT);
+        let moved = window.state.waves.timeline;
+        assert!(moved.start() > before.start(), "Shift: to later times");
+        assert_eq!(moved.scale(), before.scale());
+
+        let scrolled = window.state.waves.row_scroll;
+        window.wheel(over_waves, 1.0, egui::Modifiers::COMMAND | egui::Modifiers::CTRL);
+        assert!(window.state.waves.timeline.scale() < moved.scale(), "Ctrl: zoom in");
+        assert_eq!(window.state.waves.row_scroll, scrolled);
+    }
+
+    #[test]
+    fn the_scroll_bar_reaches_the_last_row() {
+        let mut window = Window::new();
+        let canvas = window.canvas();
+        let top = Pos2::new(canvas.right() - SCROLL_BAR_WIDTH / 2.0, canvas.top() + RULER_HEIGHT + 8.0);
+        window.drag(top, Pos2::new(top.x, canvas.bottom() + 50.0));
+        let furthest = row_layout(&window.state.waves).total() - (canvas.height() - RULER_HEIGHT);
+        assert!(furthest > 0.0, "the rows don't all fit");
+        assert_eq!(window.state.waves.row_scroll, furthest);
+    }
+
+    #[test]
+    fn dragging_a_column_edge_resizes_only_the_column() {
+        let mut window = Window::new();
+        let start = window.state.waves.timeline;
+        let edge = Pos2::new(window.canvas().left() + window.state.waves.columns.names, window.canvas().center().y);
+        window.drag(edge, edge + Vec2::new(70.0, 0.0));
+        let columns = window.state.waves.columns;
+        assert!((columns.names - 250.0).abs() < 2.0, "{columns:?}");
+        assert_eq!(columns.values, ColumnWidths::default().values);
+        assert_eq!(window.state.waves.timeline, start, "the waves didn't pan");
+        assert_eq!(window.state.waves.cursors.primary, None, "no cursor was placed");
+    }
+
+    #[test]
+    fn selecting_signals_does_not_move_the_waves() {
+        let mut window = Window::new();
+        window.state.waves.select_only(None);
+        window.frame(vec![]);
+        window.frame(vec![]);
+        let before = window.canvas();
+        for index in 0..8 {
+            window.state.waves.select_only(Some(RowRef::top(index)));
+            window.frame(vec![]);
+            window.frame(vec![]);
+            assert_eq!(window.canvas(), before, "row {index}");
+        }
+        window.state.waves.select_range_to(RowRef::top(3));
+        window.frame(vec![]);
+        window.frame(vec![]);
+        assert_eq!(window.canvas(), before);
     }
 }

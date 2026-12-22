@@ -111,8 +111,8 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
 ### GUI rebuild in progress (branch `new-gui`)
 
 The window is being rebuilt to match `mockup/index.html`; see the last
-decisions in `docs/PLAN.md` for the steps. Step 1 (window frame) is done;
-next is step 2 (waves), then step 3 (workflow), which covers items 1 to 4
+decisions in `docs/PLAN.md` for the steps. Steps 1 (window frame) and 2
+(waves) are done; next is step 3 (workflow), which covers items 1 to 4
 below. "Left panel", "Libraries menu" and "Hierarchy" above are now the
 sidebar's Files, Libraries and Design views.
 

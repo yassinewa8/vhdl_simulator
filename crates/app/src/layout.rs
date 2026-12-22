@@ -105,20 +105,6 @@ fn is_false(value: &bool) -> bool {
 impl Layout {
     /// The current setup of `waves`.
     pub fn capture(waves: &WaveState) -> Layout {
-        let rows = waves
-            .list
-            .items()
-            .iter()
-            .map(|item| match item {
-                Item::Signal(signal) => RowLayout::Signal(signal_layout(signal)),
-                Item::Divider(label) => RowLayout::Divider { label: label.clone() },
-                Item::Group(group) => RowLayout::Group {
-                    name: group.name.clone(),
-                    collapsed: group.collapsed,
-                    signals: group.signals.iter().map(signal_layout).collect(),
-                },
-            })
-            .collect();
         let time_text = |time: SimTime| time.to_string();
         Layout {
             version: FORMAT_VERSION,
@@ -139,7 +125,7 @@ impl Layout {
                     })
                     .collect(),
             },
-            rows,
+            rows: capture_rows(&waves.list),
         }
     }
 
@@ -147,33 +133,7 @@ impl Layout {
     /// Returns the paths of signals that aren't in the waveform (skipped).
     /// The caller still has to load the shown signals' data.
     pub fn restore(&self, waves: &mut WaveState) -> Vec<String> {
-        let Some(wave) = &waves.wave else { return Vec::new() };
-        let ids = ids_by_path(wave);
-        let mut missing = Vec::new();
-        let mut make = |layout: &SignalLayout| -> Option<DisplayedSignal> {
-            let found = ids.get(&layout.path.to_lowercase()).copied().or_else(|| bit_by_path(wave, &ids, &layout.path));
-            match found {
-                Some(id) => Some(displayed_signal(wave, id, layout)),
-                None => {
-                    missing.push(layout.path.clone());
-                    None
-                }
-            }
-        };
-        let items: Vec<Item> = self
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                RowLayout::Signal(layout) => make(layout).map(Item::Signal),
-                RowLayout::Divider { label } => Some(Item::Divider(label.clone())),
-                RowLayout::Group { name, collapsed, signals } => Some(Item::Group(Group {
-                    name: name.clone(),
-                    collapsed: *collapsed,
-                    signals: signals.iter().filter_map(&mut make).collect(),
-                })),
-            })
-            .collect();
-        waves.list = SignalList::from_items(items);
+        let missing = restore_rows(&self.rows, waves);
 
         let parse = |text: &Option<String>| text.as_deref().and_then(SimTime::parse);
         let mut cursors = Cursors::new(parse(&self.cursors.primary), parse(&self.cursors.secondary));
@@ -214,6 +174,54 @@ impl Layout {
         let text = toml::to_string_pretty(self).expect("layouts always convert to TOML");
         std::fs::write(path, format!("# Wave view layout (NVC Studio). Safe to edit or delete.\n{text}"))
     }
+}
+
+/// The rows of `list` as they go in a layout file.
+pub fn capture_rows(list: &SignalList) -> Vec<RowLayout> {
+    list.items()
+        .iter()
+        .map(|item| match item {
+            Item::Signal(signal) => RowLayout::Signal(signal_layout(signal)),
+            Item::Divider(label) => RowLayout::Divider { label: label.clone() },
+            Item::Group(group) => RowLayout::Group {
+                name: group.name.clone(),
+                collapsed: group.collapsed,
+                signals: group.signals.iter().map(signal_layout).collect(),
+            },
+        })
+        .collect()
+}
+
+/// Makes the wave view's list from `rows`. Returns the paths of signals
+/// that aren't in the waveform (skipped).
+pub fn restore_rows(rows: &[RowLayout], waves: &mut WaveState) -> Vec<String> {
+    let Some(wave) = &waves.wave else { return Vec::new() };
+    let ids = ids_by_path(wave);
+    let mut missing = Vec::new();
+    let mut make = |layout: &SignalLayout| -> Option<DisplayedSignal> {
+        let found = ids.get(&layout.path.to_lowercase()).copied().or_else(|| bit_by_path(wave, &ids, &layout.path));
+        match found {
+            Some(id) => Some(displayed_signal(wave, id, layout)),
+            None => {
+                missing.push(layout.path.clone());
+                None
+            }
+        }
+    };
+    let items: Vec<Item> = rows
+        .iter()
+        .filter_map(|row| match row {
+            RowLayout::Signal(layout) => make(layout).map(Item::Signal),
+            RowLayout::Divider { label } => Some(Item::Divider(label.clone())),
+            RowLayout::Group { name, collapsed, signals } => Some(Item::Group(Group {
+                name: name.clone(),
+                collapsed: *collapsed,
+                signals: signals.iter().filter_map(&mut make).collect(),
+            })),
+        })
+        .collect();
+    waves.list = SignalList::from_items(items);
+    missing
 }
 
 fn signal_layout(signal: &DisplayedSignal) -> SignalLayout {

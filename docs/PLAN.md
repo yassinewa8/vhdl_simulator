@@ -230,7 +230,7 @@ Append new decisions at the bottom: date, what was decided, and why.
   `new-gui`**, following the clickable mockup in `mockup/index.html` that
   the user approved. A full rewrite was considered and rejected: the
   rough edges were nearly all in the drawing code. Steps: (1) window
-  frame: theme, icons, one toolbar, switching sidebar (done); (2) waves:
+  frame: theme, icons, one toolbar, switching sidebar (done); (2) waves (done):
   icon toolbar, resizable columns, undo/redo, editing several signals at
   once, shortcuts that don't fire while typing, plain wheel scrolls the
   signals (Ctrl zooms, Shift moves in time); (3) workflow: click an error

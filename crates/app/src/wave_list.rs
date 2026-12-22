@@ -97,6 +97,14 @@ impl SignalList {
         })
     }
 
+    pub fn signals_mut(&mut self) -> impl Iterator<Item = &mut DisplayedSignal> {
+        self.items.iter_mut().flat_map(|item| match item {
+            Item::Signal(signal) => std::slice::from_mut(signal).iter_mut(),
+            Item::Group(group) => group.signals.iter_mut(),
+            Item::Divider(_) => [].iter_mut(),
+        })
+    }
+
     pub fn contains(&self, id: SignalId) -> bool {
         self.signals().any(|signal| signal.id == id)
     }

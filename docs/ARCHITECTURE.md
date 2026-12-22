@@ -119,6 +119,8 @@ Pattern: **logic in egui-free modules (tested), drawing in `ui.rs`,
 | `cursors.rs` | Two cursors + markers, snapping rule, drag targets, 1/Δ frequency text. |
 | `wave_style.rs` | How values look (`Look`, `Level`), `Palette` (dark/light), per-signal `WaveColour`. |
 | `layout.rs` | Wave view layout ↔ TOML (signals by path), capture/restore. |
+| `history.rs` | Undo/redo for the wave list. Compares the list once per frame (`WaveState::track_edits`), so code that edits the list needs to do nothing. Versions name signals by path, so undo works across re-runs. |
+| `shortcuts.rs` | Every keyboard shortcut outside the editor, in one table. Wave keys are ignored while a text field has the focus or a menu is open. |
 | `row_layout.rs` | Row positions when rows differ in height (`index_at`, `position_at` for dragging). Every wave-view row calculation goes through it. |
 | `png_export.rs` | `save_png`: RGBA pixels to a PNG file (for Save image...). |
 | `analog.rs` | Value -> number (unsigned/two's complement/real) and number -> height (`Scale`) for the analog display. |
@@ -263,6 +265,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Opening a waveform saves a `<file>.layout.toml` next to it once you add
   signals. GUI checks on fixtures must use copies (one slipped into a
   commit once); `.gitignore` now blocks them in `tests/fixtures`.
+
+- Mouse and drawing behaviour can be tested without a window: see
+  `Window` in the tests of `wave_ui.rs`, which feeds exact events to
+  `Context::run_ui` and draws the real Waves tab. Clear
+  `output.textures_delta` or egui panics when it's dropped.
+- Mouse messages posted to the window (`PostMessage`) work for clicks if
+  move, down and up are sent back to back, but not for the wheel: Windows
+  says the pointer left the window, as the real mouse is elsewhere.
 
 - egui screenshots (`ViewportCommand::Screenshot`) arrive as
   `Event::Screenshot` in a *later* frame; request repaints until then or an

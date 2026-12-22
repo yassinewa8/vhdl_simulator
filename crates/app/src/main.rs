@@ -5,6 +5,7 @@
 //! - `worker`: runs builds, simulations and installs on a background thread
 //! - `session`: the output log, Problems list and progress line
 //! - `recent`: the recent projects list
+//! - `shortcuts`: the keyboard shortcuts; `history`: undo in the wave view
 //! - `ui`: the window's frame; `menus`, `sidebar` and `messages` draw its parts
 //! - `theme`, `icons`: colours, fonts, and the icon buttons and tabs
 
@@ -12,6 +13,7 @@ mod analog;
 mod cursors;
 mod editor;
 mod editor_ui;
+mod history;
 mod icons;
 mod layout;
 mod menus;
@@ -20,8 +22,11 @@ mod png_export;
 mod recent;
 mod row_layout;
 mod session;
+mod shortcuts;
 mod sidebar;
 mod state;
+#[cfg(test)]
+mod test_support;
 mod theme;
 mod timeline;
 mod wave_list;

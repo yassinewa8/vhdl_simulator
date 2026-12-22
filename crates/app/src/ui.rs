@@ -26,6 +26,8 @@ use crate::worker::Job;
 const RECENT_PROJECTS_KEY: &str = "recent_projects";
 /// Key for the nvc program the user pointed us at, if they did.
 const NVC_PROGRAM_KEY: &str = "nvc_program";
+/// Key for the widths of the wave view's columns.
+const COLUMNS_KEY: &str = "wave_columns";
 const NVC_DOWNLOAD_PAGE: &str = "https://github.com/nickg/nvc/releases";
 
 pub struct StudioApp {
@@ -40,6 +42,8 @@ pub struct StudioApp {
     pub sidebar: Sidebar,
     /// A waveform was open last frame (see `offer_signals`).
     had_waveform: bool,
+    /// The last frame whose shortcuts were acted on.
+    keys_handled_in_frame: Option<u64>,
     /// nvc chosen with "Locate nvc…", remembered between runs.
     nvc_program: Option<PathBuf>,
 }
@@ -61,6 +65,8 @@ impl StudioApp {
             // If it has gone, the nvc found the usual way (if any) stays.
             state.use_nvc(program);
         }
+        state.waves.columns =
+            creation_context.storage.and_then(|storage| eframe::get_value(storage, COLUMNS_KEY)).unwrap_or_default();
         theme::apply(&creation_context.egui_ctx);
         // Background work asks egui to redraw when it has news.
         let ctx = creation_context.egui_ctx.clone();
@@ -88,6 +94,7 @@ impl StudioApp {
             find: FindBar::default(),
             sidebar: Sidebar::new(),
             had_waveform: false,
+            keys_handled_in_frame: None,
             nvc_program,
         }
     }
@@ -122,7 +129,7 @@ impl StudioApp {
             self.testbench_picker(ui);
             self.run_or_stop_button(ui);
             let build = ui.add_enabled(self.state.can_build(), IconButton::new(Icon::Build, "Build"));
-            if build.on_hover_text("Compile what changed, in dependency order").clicked() {
+            if build.on_hover_text("Compile what changed, in dependency order (F7)").clicked() {
                 self.state.start_job(Job::Build { force: false });
             }
             ui.separator();
@@ -150,7 +157,7 @@ impl StudioApp {
         let enabled = testbench.is_some() && self.state.can_build();
         if ui
             .add_enabled(enabled, IconButton::new(Icon::Run, "Run").primary())
-            .on_hover_text("Build, then elaborate and run the testbench")
+            .on_hover_text("Build, then elaborate and run the testbench (F5)")
             .clicked()
             && let Some(testbench) = testbench
         {
@@ -292,6 +299,13 @@ impl eframe::App for StudioApp {
         }
 
         self.offer_signals();
+        // egui may draw a frame twice to settle its layout, and both
+        // passes see the same keys; act on them only once.
+        let frame_number = ctx.cumulative_frame_nr();
+        if self.keys_handled_in_frame != Some(frame_number) && self.close_request.is_none() {
+            self.keys_handled_in_frame = Some(frame_number);
+            crate::shortcuts::handle(&ctx, &mut self.state);
+        }
 
         let fill = ui.visuals().panel_fill;
         let frame = |x: i8, y: i8| Frame::new().fill(fill).inner_margin(Margin::symmetric(x, y));
@@ -330,6 +344,7 @@ impl eframe::App for StudioApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, RECENT_PROJECTS_KEY, &self.state.recent.paths().to_vec());
         eframe::set_value(storage, NVC_PROGRAM_KEY, &self.nvc_program);
+        eframe::set_value(storage, COLUMNS_KEY, &self.state.waves.columns);
     }
 
     fn on_exit(&mut self) {
