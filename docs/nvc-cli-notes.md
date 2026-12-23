@@ -60,6 +60,16 @@ Checked 2026-10-10 (details and timings in `docs/phase3-design.md`).
   positional argument`). `scripts/real-waveforms.sh` runs them in a
   space-free temp folder.
 
+- `--dump-arrays=N` leaves out arrays with more than N elements (counted
+  per dimension of an array of arrays). Cost of one memory written on
+  every clock, 100,000 clock edges, against 0.1 s without it: 1024 words
+  0.14 s, 4096 words 0.4 s, 8192 words 1.4 s, 65536 words 59 s. We pass
+  `--dump-arrays=1024` unless the testbench sets `wave_arrays`.
+- True multidimensional arrays (`array (0 to 1, 0 to 2) of ...`) can't be
+  recorded at all: `cannot represent multidimensional arrays in FST format`.
+  Arrays of arrays are fine.
+- Element 3 of `mem` is a signal `[3]` in a scope `mem`; the wave crate
+  shows it as `mem(3)` (`vhdl_path`).
 - **By default an input port connected to part of a bus is recorded with
   the whole bus's value** (1.23.0, FST and VCD): `port map (data(0))` shows
   all of `data`. Elaborating with `--no-collapse` records it correctly, with

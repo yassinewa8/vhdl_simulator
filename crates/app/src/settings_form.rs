@@ -22,6 +22,8 @@ pub struct SettingsForm {
     pub generics: Vec<GenericField>,
     pub stop_time: String,
     pub record_waves: bool,
+    /// The largest arrays to record, as a number of elements.
+    pub array_limit: String,
     pub elaborate_options: String,
     pub run_options: String,
     /// Why saving failed, if it did.
@@ -57,6 +59,7 @@ impl SettingsForm {
             generics: fields,
             stop_time: settings.stop_time.map(|time| time.to_string()).unwrap_or_default(),
             record_waves: settings.waves,
+            array_limit: settings.wave_arrays.to_string(),
             elaborate_options: join_options(&settings.elaborate_args),
             run_options: join_options(&settings.run_args),
             before: settings.clone(),
@@ -73,6 +76,7 @@ impl SettingsForm {
         let mut settings = self.before.clone();
         settings.stop_time = parse_stop_time(&self.stop_time)?;
         settings.waves = self.record_waves;
+        settings.wave_arrays = parse_array_limit(&self.array_limit)?;
         settings.generics.clear();
         for field in &self.generics {
             let value = field.value.trim();
@@ -87,6 +91,15 @@ impl SettingsForm {
         settings.run_args = changed_options(&self.run_options, &self.before.run_args)?;
         Ok(settings)
     }
+}
+
+/// Empty means the default, like the other fields.
+fn parse_array_limit(text: &str) -> Result<u32, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(nvc::DEFAULT_ARRAY_LIMIT);
+    }
+    text.parse().map_err(|_| format!("'{text}' isn't a number of array elements. Use a whole number, or 0 for no arrays"))
 }
 
 fn parse_stop_time(text: &str) -> Result<Option<SimTime>, String> {
@@ -175,6 +188,13 @@ mod tests {
         assert_eq!(new.generics.into_iter().collect::<Vec<_>>(), [("width".to_string(), "32".to_string())]);
         assert_eq!(new.stop_time, SimTime::parse("2 ms"));
         assert!(!new.waves);
+        assert_eq!(new.wave_arrays, 1024, "not changed");
+        form.array_limit = " 4096 ".to_string();
+        assert_eq!(form.settings().unwrap().wave_arrays, 4096);
+        form.array_limit.clear();
+        assert_eq!(form.settings().unwrap().wave_arrays, 1024, "the default");
+        form.array_limit = "lots".to_string();
+        assert!(form.settings().unwrap_err().contains("'lots'"));
         assert_eq!(new.run_args, ["--stats", "--y=c d"]);
     }
 

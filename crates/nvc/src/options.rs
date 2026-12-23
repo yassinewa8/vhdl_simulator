@@ -89,7 +89,15 @@ pub struct RunOptions {
     pub stop_time: Option<SimTime>,
     /// Write an FST waveform to this file. `None` writes no waveform.
     pub wave_file: Option<PathBuf>,
+    /// Record arrays with up to this many elements, such as memories, in
+    /// the waveform. 0 records none (nvc's own default).
+    pub array_limit: u32,
 }
+
+/// The largest arrays recorded unless told otherwise. nvc's time grows
+/// steeply with size: a busy memory of 1024 words adds about 0.03 s to a run
+/// of 100,000 clock edges, 8192 words over 1 s, and 65536 words a minute.
+pub const DEFAULT_ARRAY_LIMIT: u32 = 1024;
 
 impl NvcOptions {
     /// Options with just a standard and work library, and nothing extra.
@@ -153,6 +161,11 @@ impl NvcOptions {
             args.push(format!("--stop-time={}", stop_time.to_nvc_string()));
         }
         if let Some(wave_file) = &run.wave_file {
+            // The user's own `--dump-arrays` wins.
+            let already_set = self.extra_run_args.iter().any(|arg| arg.starts_with("--dump-arrays"));
+            if run.array_limit > 0 && !already_set {
+                args.push(format!("--dump-arrays={}", run.array_limit));
+            }
             args.push(format!("--wave={}", path_arg(wave_file)));
         }
         args.push(top.to_string());
@@ -272,8 +285,25 @@ mod tests {
         let run = RunOptions {
             stop_time: SimTime::parse("1500ns"),
             wave_file: Some(PathBuf::from("out/tb.fst")),
+            array_limit: 0,
         };
         let args = options().run_args("tb", &run);
         assert_eq!(&args[3..], ["-r", "--stop-time=1500ns", "--wave=out/tb.fst", "tb"]);
+    }
+
+    #[test]
+    fn arrays_are_recorded_up_to_a_limit() {
+        let mut run = RunOptions {
+            stop_time: None,
+            wave_file: Some(PathBuf::from("tb.fst")),
+            array_limit: 256,
+        };
+        let mut options = options();
+        assert_eq!(&options.run_args("tb", &run)[3..], ["-r", "--dump-arrays=256", "--wave=tb.fst", "tb"]);
+        options.extra_run_args = vec!["--dump-arrays=9".to_string()];
+        assert_eq!(&options.run_args("tb", &run)[3..], ["-r", "--dump-arrays=9", "--wave=tb.fst", "tb"]);
+        options.extra_run_args.clear();
+        run.wave_file = None;
+        assert_eq!(&options.run_args("tb", &run)[3..], ["-r", "tb"], "only with a waveform");
     }
 }

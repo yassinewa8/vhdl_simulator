@@ -137,10 +137,24 @@ pub struct TestbenchConfig {
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub waves: bool,
 
-    /// Extra options for the waveform, e.g. `["--dump-arrays"]` or
-    /// `["--include=*dut*"]`. Passed to nvc's run step.
+    /// Record arrays (memories, register files) with up to this many
+    /// elements. 0 leaves arrays out. Large ones slow the simulation down a
+    /// lot; see `nvc::DEFAULT_ARRAY_LIMIT`.
+    #[serde(default = "default_wave_arrays", skip_serializing_if = "is_default_wave_arrays")]
+    pub wave_arrays: u32,
+
+    /// Extra options for the waveform, e.g. `["--include=*dut*"]`. Passed
+    /// to nvc's run step.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wave_args: Vec<String>,
+}
+
+fn default_wave_arrays() -> u32 {
+    nvc::DEFAULT_ARRAY_LIMIT
+}
+
+fn is_default_wave_arrays(limit: &u32) -> bool {
+    *limit == nvc::DEFAULT_ARRAY_LIMIT
 }
 
 fn default_true() -> bool {
@@ -162,6 +176,7 @@ impl TestbenchConfig {
             elaborate_args: Vec::new(),
             run_args: Vec::new(),
             waves: true,
+            wave_arrays: nvc::DEFAULT_ARRAY_LIMIT,
             wave_args: Vec::new(),
         }
     }

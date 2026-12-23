@@ -276,3 +276,39 @@ fn a_bus_can_be_split_into_bits() {
         assert!(wave.bits(bits[0]).is_empty(), "{file}");
     }
 }
+
+#[test]
+fn arrays_have_vhdl_names_and_the_right_values() {
+    let wave = open_and_load_all("arrays_tb.fst");
+    let top = wave.scope(wave.top_scopes()[0]);
+    let scopes = top.scopes.iter().map(|&id| wave.scope(id));
+    let arrays: Vec<_> = scopes.filter(|scope| scope.kind == ScopeKind::Array).collect();
+    let names: Vec<&str> = arrays.iter().map(|scope| scope.name.as_str()).collect();
+    assert_eq!(names, ["mem", "counts", "banks"]);
+    let banks = wave.array_elements(arrays[2].id);
+    assert_eq!(banks.len(), 16);
+    let last = wave.signal(banks[15]);
+    assert_eq!((last.name.as_str(), last.path.as_str()), ("banks(1)(7)", "arrays_tb.banks(1)(7)"));
+    assert!(wave.is_array_element(banks[0]));
+    assert!(!wave.is_array_element(wave.find_signal("arrays_tb.mem_we").unwrap()));
+
+    // Word i is written at (i + 1) * 10 ns.
+    let show = |path: &str, time: u64, radix: Radix| format_value(&value(&wave, path, ns(time)), radix);
+    for i in 0..8 {
+        let (before, after) = (i * 10 + 9, i * 10 + 10);
+        for (path, new) in [
+            (format!("arrays_tb.mem({i})"), 16 + i),
+            (format!("arrays_tb.banks(1)({i})"), 160 + i),
+            (format!("arrays_tb.cache.lines({i})"), 200 + i),
+        ] {
+            assert_eq!(show(&path, before, Radix::Unsigned), "0", "{path}");
+            assert_eq!(show(&path, after, Radix::Unsigned), new.to_string(), "{path}");
+        }
+        assert_eq!(show(&format!("arrays_tb.banks(0)({i})"), 80, Radix::Hex), "00");
+        assert_eq!(show(&format!("arrays_tb.counts({})", i % 4), after, Radix::Signed), format!("{}", -(i as i64)));
+        assert_eq!(show(&format!("arrays_tb.entries({}).data", i % 2), after, Radix::Unsigned), i.to_string());
+    }
+    // One bit of one word: mem(5) becomes 21 = 00010101.
+    assert_eq!(value(&wave, "arrays_tb.mem(5)(4)", ns(60)), logic("1"));
+    assert_eq!(value(&wave, "arrays_tb.mem(5)(3)", ns(60)), logic("0"));
+}

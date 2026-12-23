@@ -201,8 +201,7 @@ and what the wave crate reads back), 713 builds of randomly edited
 projects, SHA-256, Intel `dcfifo`/`altsyncram`/`lpm_mult`, and the OSVVM
 AXI4 and UVVM UART testbenches. It found six problems, five of them listed
 in section 5, all fixed with tests. Known and left alone: nvc's
-`math_real.arctan` is accurate to about 8 digits, and arrays of vectors
-(memories) are only in the waves with `--dump-arrays`.
+`math_real.arctan` is accurate to about 8 digits.
 
 ## 5. Gotchas already found (don't rediscover them)
 

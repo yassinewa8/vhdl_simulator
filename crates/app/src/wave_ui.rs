@@ -8,7 +8,7 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use studio_core::{Radix, SimTime, Value, format_value};
-use wave::{Bucket, PortDirection, ScopeId, ScopeKind, SignalId, SignalKind, Waveform};
+use wave::{Bucket, PortDirection, ScopeId, ScopeInfo, ScopeKind, SignalId, SignalKind, Waveform};
 
 use crate::analog::Scale;
 use crate::icons::{Icon, IconButton};
@@ -18,9 +18,11 @@ use crate::session::LogStyle;
 use crate::state::{AppState, MainTab, MessageTab};
 use crate::timeline::Timeline;
 use crate::wave_list::{Drop, RowKind, RowRef};
-use crate::wave_state::{ColumnEdge, ColumnWidths, DisplayedSignal, MAX_FILTER_RESULTS, WaveState};
+use crate::wave_state::{ColumnEdge, ColumnWidths, DisplayedSignal, MAX_FILTER_RESULTS, TreePick, WaveState};
 use crate::wave_style::{Level, Look, Palette, Style, WaveColour, level_of, style_of};
 
+/// How many elements of a big array the signal tree shows together.
+const TREE_PAGE: usize = 256;
 /// Room for the port/signal mark before each name.
 const ICON_WIDTH: f32 = 16.0;
 /// A click this close (in pixels) to an edge puts the cursor on the edge.
@@ -53,10 +55,10 @@ pub fn waves_tab(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let to_add = wave_canvas(ui, &mut state.waves);
+    let dropped = wave_canvas(ui, &mut state.waves);
     save_picture(ui, state);
-    if !to_add.is_empty() {
-        state.waves.add(&to_add, wake);
+    if let Some(picked) = dropped {
+        state.waves.add_picked(&picked, wake);
     }
     state.waves.track_edits(ui.ctx().text_edit_focused());
     if let Some(path) = state.waves.go_to_declaration.take() {
@@ -70,7 +72,7 @@ pub fn signals_panel(ui: &mut egui::Ui, state: &mut AppState) {
         ui.weak("Run a testbench or open a waveform to see its signals.");
         return;
     }
-    let mut to_add: Vec<SignalId> = Vec::new();
+    let mut to_add: Vec<TreePick> = Vec::new();
     ui.add(
         egui::TextEdit::singleline(&mut state.waves.tree_filter)
             .hint_text("Search signals")
@@ -87,7 +89,9 @@ pub fn signals_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
     }
     if !to_add.is_empty() {
-        state.waves.add(&to_add, waker(ui.ctx()));
+        for picked in &to_add {
+            state.waves.add_picked(picked, waker(ui.ctx()));
+        }
         // Added while a source file was showing: show where it went.
         state.tab = MainTab::Waves;
     }
@@ -364,14 +368,10 @@ fn empty_message(ui: &mut egui::Ui, waves: &WaveState) {
     }
 }
 
-/// Signals being dragged from the tree onto the waves.
-#[derive(Debug, Clone)]
-struct DraggedSignals(Vec<SignalId>);
-
 /// The tree of scopes and signals. Double-click a signal (or drag it onto
 /// the waves) to add it; Ctrl/Shift+click selects several to drag
 /// together; drag an instance, or right-click it, to add all its signals.
-fn signal_tree(ui: &mut egui::Ui, wave: &Waveform, selection: &mut Vec<SignalId>, to_add: &mut Vec<SignalId>) {
+fn signal_tree(ui: &mut egui::Ui, wave: &Waveform, selection: &mut Vec<SignalId>, to_add: &mut Vec<TreePick>) {
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
         // Instances (the testbench) start expanded; packages, which
         // libraries like UVVM add many of, start collapsed.
@@ -388,10 +388,10 @@ fn search_results(
     wave: &Waveform,
     matches: &[SignalId],
     selection: &mut Vec<SignalId>,
-    to_add: &mut Vec<SignalId>,
+    to_add: &mut Vec<TreePick>,
 ) {
     if matches.is_empty() {
-        ui.weak("No matching signals");
+        ui.weak("No matching signals. Large arrays aren't recorded: see \"Arrays up to\" in the testbench's settings.");
         return;
     }
     if matches.len() >= MAX_FILTER_RESULTS {
@@ -411,37 +411,81 @@ fn scope_node(
     id: ScopeId,
     open: bool,
     selection: &mut Vec<SignalId>,
-    to_add: &mut Vec<SignalId>,
+    to_add: &mut Vec<TreePick>,
 ) {
     let scope = wave.scope(id);
     // The body is only built while the scope is expanded, so huge designs
     // cost nothing until opened.
-    let response = egui::CollapsingHeader::new(&scope.name)
+    let is_array = scope.kind == ScopeKind::Array;
+    let title = if is_array { array_title(wave, &scope) } else { scope.name.clone() };
+    let response = egui::CollapsingHeader::new(title)
         .id_salt(&scope.path)
         .default_open(open)
         .show(ui, |ui| {
             for &child in &scope.scopes {
                 scope_node(ui, wave, child, false, selection, to_add);
             }
-            for &signal in &scope.signals {
-                signal_entry(ui, wave, signal, &scope.signals, selection, to_add);
+            if scope.signals.len() <= TREE_PAGE {
+                for &signal in &scope.signals {
+                    signal_entry(ui, wave, signal, &scope.signals, selection, to_add);
+                }
+            } else {
+                signal_pages(ui, wave, &scope.signals, selection, to_add);
             }
         });
     // Dragging the instance itself brings all its ports and signals (not
-    // those of the instances inside it).
-    if !scope.signals.is_empty() {
+    // those of the instances inside it); an array brings all its elements.
+    let picked = if is_array { TreePick::Array(id) } else { TreePick::Signals(scope.signals.clone()) };
+    if is_array || !scope.signals.is_empty() {
         let header = response.header_response.interact(Sense::click_and_drag());
-        header.dnd_set_drag_payload(DraggedSignals(scope.signals.clone()));
+        header.dnd_set_drag_payload(picked.clone());
         if header.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
     }
     response.header_response.context_menu(|ui| {
-        if ui.button(format!("Add all {} signals", scope.signals.len())).clicked() {
-            to_add.extend(&scope.signals);
+        let text = if is_array { "Add the whole array".to_string() } else { format!("Add all {} signals", scope.signals.len()) };
+        if ui.button(text).clicked() {
+            to_add.push(picked);
             ui.close();
         }
     });
+}
+
+/// An array's name with its first and last index: `mem (0 … 255)`.
+fn array_title(wave: &Waveform, array: &ScopeInfo) -> String {
+    let (signals, inner) = (&array.signals, &array.scopes);
+    let signal_name = |id: &SignalId| wave.signal(*id).name;
+    let inner_name = |id: &ScopeId| wave.scope(*id).name;
+    let first = signals.first().map(signal_name).or_else(|| inner.first().map(inner_name));
+    let last = signals.last().map(signal_name).or_else(|| inner.last().map(inner_name));
+    // The index is what's in the last brackets of `mem(255)`.
+    let index = |name: Option<String>| Some(name?.strip_suffix(')')?.rsplit_once('(')?.1.to_string());
+    match (index(first), index(last)) {
+        (Some(first), Some(last)) => format!("{} ({first} … {last})", array.name),
+        _ => array.name.clone(),
+    }
+}
+
+/// A long list of signals (a big memory) as pages that open one by one:
+/// drawing thousands of entries at once would make the window sluggish.
+fn signal_pages(
+    ui: &mut egui::Ui,
+    wave: &Waveform,
+    signals: &[SignalId],
+    selection: &mut Vec<SignalId>,
+    to_add: &mut Vec<TreePick>,
+) {
+    for page in signals.chunks(TREE_PAGE) {
+        let (first, last) = (wave.signal(page[0]), wave.signal(page[page.len() - 1]));
+        egui::CollapsingHeader::new(format!("{} … {}", first.name, last.name))
+            .id_salt(&first.path)
+            .show(ui, |ui| {
+                for &signal in page {
+                    signal_entry(ui, wave, signal, signals, selection, to_add);
+                }
+            });
+    }
 }
 
 /// One signal in the tree. `siblings` are the signals listed with it, for
@@ -452,7 +496,7 @@ fn signal_entry(
     id: SignalId,
     siblings: &[SignalId],
     selection: &mut Vec<SignalId>,
-    to_add: &mut Vec<SignalId>,
+    to_add: &mut Vec<TreePick>,
 ) {
     let info = wave.signal(id);
     let width = match info.kind {
@@ -477,7 +521,7 @@ fn signal_entry(
         .on_hover_text(hover);
     // Dragging one of the selected signals brings all of them.
     let dragged = if selected { selection.clone() } else { vec![id] };
-    response.dnd_set_drag_payload(DraggedSignals(dragged));
+    response.dnd_set_drag_payload(TreePick::Signals(dragged));
     if response.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
@@ -486,14 +530,14 @@ fn signal_entry(
         select_in_tree(selection, id, siblings, modifiers.command, modifiers.shift);
     }
     if response.double_clicked() {
-        to_add.push(id);
+        to_add.push(TreePick::Signals(vec![id]));
     }
     response.context_menu(|ui| {
         // Of a selected signal: all the selected ones.
         let ids = if selected { selection.clone() } else { vec![id] };
         let text = if ids.len() == 1 { "Add to waves".to_string() } else { format!("Add {} signals to waves", ids.len()) };
         if ui.button(text).clicked() {
-            to_add.extend(ids);
+            to_add.push(TreePick::Signals(ids));
             ui.close();
         }
     });
@@ -638,7 +682,7 @@ fn row_scroll_bar(ui: &mut egui::Ui, waves: &mut WaveState, rect: Rect) -> f32 {
 
 /// The names column, values column, ruler and waves. Returns signals
 /// dropped onto it.
-fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
+fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Option<TreePick> {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     // Remembered for cutting the wave view out of a screenshot.
     ui.ctx().data_mut(|data| data.insert_temp(canvas_id(), rect));
@@ -766,11 +810,7 @@ fn wave_canvas(ui: &mut egui::Ui, waves: &mut WaveState) -> Vec<SignalId> {
     }
 
     // Signals dragged from the tree and dropped here.
-    let mut dropped = Vec::new();
-    if let Some(payload) = response.dnd_release_payload::<DraggedSignals>() {
-        dropped.extend(&payload.0);
-    }
-    dropped
+    response.dnd_release_payload::<TreePick>().map(|picked| (*picked).clone())
 }
 
 /// A signal's value at the cursor, in the values column, clipped to fit.

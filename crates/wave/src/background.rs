@@ -17,19 +17,27 @@ use wellen::{Signal, SignalRef};
 
 use crate::waveform::{Shared, SignalId, WaveError, Waveform};
 
-/// Reads `wanted` signals one at a time, stopping early if cancelled.
+/// Reads `wanted` signals, stopping early if cancelled.
+///
+/// Reading several together takes one pass through the file rather than one
+/// each, which matters for the thousand words of a memory. A few signals
+/// are still read one by one, so each shows up as soon as it's there and
+/// Stop works in between.
 pub(crate) fn load_signals(shared: &Shared, wanted: &[SignalRef], cancel: &CancelToken, on_loaded: &mut dyn FnMut(Signal)) {
-    for &signal_ref in wanted {
+    let batch_size = (wanted.len() / 16).clamp(1, 256);
+    for batch in wanted.chunks(batch_size) {
         if cancel.is_cancelled() {
             return;
         }
-        let signal = {
+        let signals = {
             // A panic in another load would poison the lock; the reader
             // itself is still fine to use.
             let mut source = shared.source.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            source.load_signals(&[signal_ref], &shared.hierarchy, true).remove(0)
+            source.load_signals(batch, &shared.hierarchy, true)
         };
-        on_loaded(signal);
+        for signal in signals {
+            on_loaded(signal);
+        }
     }
 }
 

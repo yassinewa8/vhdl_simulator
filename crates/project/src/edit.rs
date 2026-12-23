@@ -229,6 +229,10 @@ fn update_testbench_in(document: &mut DocumentMut, settings: &TestbenchConfig) -
         // Recording is the default, so it needs no setting.
         set_or_remove(entry, "waves", (!settings.waves).then(|| false.into()));
     }
+    if settings.wave_arrays != before.wave_arrays {
+        let limit = (settings.wave_arrays != nvc::DEFAULT_ARRAY_LIMIT).then(|| i64::from(settings.wave_arrays).into());
+        set_or_remove(entry, "wave_arrays", limit);
+    }
     for (key, now, then) in [
         ("elaborate_args", &settings.elaborate_args, &before.elaborate_args),
         ("run_args", &settings.run_args, &before.run_args),
@@ -500,11 +504,13 @@ WIDTH = 64 # big
             tb.generics.insert("FAST".to_string(), "true".to_string());
             tb.generics.remove("NAME");
             tb.waves = false;
+            tb.wave_arrays = 4096;
         });
         assert!(text.contains("stop_time = \"2 ms\"   # plenty"), "{text}");
         assert!(text.contains("WIDTH = 16"), "{text}");
         assert!(text.contains("# small") && text.contains("# The quick one"), "{text}");
         assert!(text.contains("waves = false"), "{text}");
+        assert!(text.contains("wave_arrays = 4096"), "{text}");
         assert!(text.contains("WIDTH = 64 # big"), "the other testbench is untouched:\n{text}");
 
         let (_, text) = change_settings("slow", |tb| {

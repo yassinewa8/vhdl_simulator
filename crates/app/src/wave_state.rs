@@ -4,20 +4,32 @@
 //! No egui here: opening and loading happen on background threads (from
 //! the wave crate) and this only keeps track of them, so it can be tested.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use studio_core::{Radix, SimTime, Value, default_radix, parse_logic_value};
-use wave::{BackgroundLoad, BackgroundOpen, SignalId, SignalKind, Waveform, open_in_background};
+use wave::{BackgroundLoad, BackgroundOpen, ScopeId, SignalId, SignalKind, Waveform, open_in_background};
 
 use crate::cursors::{CursorLine, Cursors};
 use crate::history::History;
 use crate::layout::{Layout, capture_rows, restore_rows};
 use crate::timeline::Timeline;
-use crate::wave_list::{Drop, Item, RowRef, SignalList};
+use crate::wave_list::{Drop, Group, Item, RowRef, SignalList};
 use crate::wave_style::WaveColour;
+
+/// An array with more elements than this is added collapsed.
+const MAX_ELEMENTS_SHOWN_AT_ONCE: usize = 32;
+
+/// Something in the signal tree to add to the waves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreePick {
+    Signals(Vec<SignalId>),
+    /// A whole array, which becomes a group.
+    Array(ScopeId),
+}
 
 /// A signal in the wave view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +296,31 @@ impl WaveState {
         if !added.is_empty() {
             self.loads.push(wave.load_in_background(&added, wake));
         }
+    }
+
+    /// Adds what was picked in the signal tree.
+    pub fn add_picked(&mut self, picked: &TreePick, wake: impl Fn() + Send + 'static) {
+        match picked {
+            TreePick::Signals(ids) => self.add(ids, wake),
+            TreePick::Array(array) => self.add_array(*array, wake),
+        }
+    }
+
+    /// Adds an array (e.g. a memory) as a group with its elements inside,
+    /// leaving out elements already shown. A long one starts collapsed.
+    pub fn add_array(&mut self, array: ScopeId, wake: impl Fn() + Send + 'static) {
+        let Some(wave) = &self.wave else { return };
+        let shown: HashSet<SignalId> = self.list.signals().map(|signal| signal.id).collect();
+        let added: Vec<SignalId> = wave.array_elements(array).into_iter().filter(|id| !shown.contains(id)).collect();
+        if added.is_empty() {
+            return;
+        }
+        self.list.push_group(Group {
+            name: wave.scope(array).name,
+            collapsed: added.len() > MAX_ELEMENTS_SHOWN_AT_ONCE,
+            signals: added.iter().map(|&id| displayed(wave, id)).collect(),
+        });
+        self.loads.push(wave.load_in_background(&added, wake));
     }
 
     /// Makes an undo step if the list of rows changed. Call once per frame.
@@ -607,17 +644,21 @@ impl WaveState {
     }
 
     /// The signals whose name contains `tree_filter` (ignoring case).
+    /// Array elements come last, so that searching for `mem` doesn't bury
+    /// `mem_we` under a thousand words of the memory.
     pub fn filtered_signals(&mut self) -> &[SignalId] {
         let filter = self.tree_filter.trim().to_lowercase();
         let up_to_date = self.filter_cache.as_ref().is_some_and(|(cached, _)| *cached == filter);
         if !up_to_date {
             let matches = match &self.wave {
-                Some(wave) => wave
-                    .all_signals()
-                    .into_iter()
-                    .filter(|&id| wave.signal(id).name.to_lowercase().contains(&filter))
-                    .take(MAX_FILTER_RESULTS)
-                    .collect(),
+                Some(wave) => {
+                    let (elements, others): (Vec<SignalId>, Vec<SignalId>) = wave
+                        .all_signals()
+                        .into_iter()
+                        .filter(|&id| wave.signal(id).name.to_lowercase().contains(&filter))
+                        .partition(|&id| wave.is_array_element(id));
+                    others.into_iter().chain(elements).take(MAX_FILTER_RESULTS).collect()
+                }
                 None => Vec::new(),
             };
             self.filter_cache = Some((filter, matches));
@@ -728,6 +769,48 @@ mod tests {
             },
             receiver,
         )
+    }
+
+    #[test]
+    fn an_array_is_added_as_a_group() {
+        let mut state = WaveState::default();
+        let (wake, woken) = waker();
+        state.open(&fixture("arrays_tb.fst"), wake.clone());
+        wait_until(&mut state, &woken, |s| s.wave.is_some());
+        let wave = state.wave.as_ref().unwrap();
+        let top = wave.scope(wave.top_scopes()[0]);
+        let array = |name: &str| *top.scopes.iter().find(|&&scope| wave.scope(scope).name == name).unwrap();
+        let (mem, banks) = (array("mem"), array("banks"));
+        let third = wave.find_signal("arrays_tb.mem(3)").unwrap();
+
+        state.add(&[third], wake.clone());
+        state.add_picked(&TreePick::Array(mem), wake.clone());
+        state.add_picked(&TreePick::Array(banks), wake.clone());
+        state.add_picked(&TreePick::Array(banks), wake);
+        let Item::Group(group) = &state.list.items()[1] else { panic!("{:?}", state.list) };
+        assert_eq!((group.name.as_str(), group.collapsed), ("mem", false));
+        let labels: Vec<&str> = group.signals.iter().map(|signal| signal.label.as_str()).collect();
+        assert_eq!(labels, ["mem(0)", "mem(1)", "mem(2)", "mem(4)", "mem(5)", "mem(6)", "mem(7)"], "3 was there");
+        let Item::Group(group) = &state.list.items()[2] else { panic!("{:?}", state.list) };
+        assert_eq!(group.signals.len(), 16);
+        assert_eq!(group.signals[8].original_name(), "banks(1)(0)");
+        assert_eq!(state.list.items().len(), 3, "nothing left to add the second time");
+        wait_until(&mut state, &woken, |s| s.loading_progress().is_none());
+        let wave = state.wave.as_ref().unwrap();
+        assert!(state.list.signals().all(|shown| wave.is_loaded(shown.id)));
+
+        // Rows are saved by path, so the layout must find elements again.
+        let rows = capture_rows(&state.list);
+        state.show_rows(&rows);
+        assert_eq!(capture_rows(&state.list), rows);
+        assert_eq!(state.list.signals().count(), 24);
+
+        state.tree_filter = "MEM".to_string();
+        let found = state.filtered_signals().to_vec();
+        let wave = state.wave.as_ref().unwrap();
+        let names: Vec<String> = found.iter().map(|&id| wave.signal(id).name).collect();
+        assert_eq!(names[..2], ["mem_we", "mem(0)"], "ordinary signals first");
+        assert_eq!(names.len(), 9);
     }
 
     #[test]

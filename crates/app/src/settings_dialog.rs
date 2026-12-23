@@ -6,6 +6,7 @@ use crate::settings_form::{GenericField, SettingsForm};
 use crate::state::AppState;
 
 const FIELD_WIDTH: f32 = 210.0;
+const ARRAY_LIMIT_WIDTH: f32 = 70.0;
 
 /// Shows the dialog while `open` holds a form.
 pub fn show(ctx: &egui::Context, state: &mut AppState, open: &mut Option<SettingsForm>) {
@@ -66,6 +67,23 @@ fn fields(ui: &mut egui::Ui, form: &mut SettingsForm) {
         ui.label("Waveform");
         ui.checkbox(&mut form.record_waves, "Record on every run")
             .on_hover_text("Without it runs are faster, but there are no waves to look at");
+        ui.end_row();
+        let label = ui.label("Arrays up to");
+        ui.horizontal(|ui| {
+            ui.add_enabled(
+                form.record_waves,
+                TextEdit::singleline(&mut form.array_limit)
+                    .hint_text(nvc::DEFAULT_ARRAY_LIMIT.to_string())
+                    .desired_width(ARRAY_LIMIT_WIDTH),
+            )
+            .labelled_by(label.id)
+            .on_hover_text(
+                "Memories and other arrays with more elements than this aren't recorded; 0 records none.\n\
+                 Big ones that change a lot slow the simulation down: 4096 words a little, 65536 words \
+                 can take a minute instead of a moment.",
+            );
+            ui.weak("elements");
+        });
         ui.end_row();
         for (name, text) in [
             ("nvc options, elaborate", &mut form.elaborate_options),

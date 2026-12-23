@@ -84,6 +84,11 @@ impl SignalList {
         self.items.is_empty()
     }
 
+    /// Adds a group at the end.
+    pub fn push_group(&mut self, group: Group) {
+        self.items.push(Item::Group(group));
+    }
+
     pub fn push_signal(&mut self, signal: DisplayedSignal) {
         self.items.push(Item::Signal(signal));
     }

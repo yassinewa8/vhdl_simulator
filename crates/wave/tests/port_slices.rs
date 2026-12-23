@@ -31,6 +31,7 @@ fn ports_connected_to_part_of_a_bus_show_only_that_part() {
     let options = RunOptions {
         stop_time: None,
         wave_file: Some(wave_file.clone()),
+        array_limit: 0,
     };
     let cancel = CancelToken::new();
     assert!(nvc.analyse(&[source], &cancel, &mut |_| {}).unwrap().succeeded());

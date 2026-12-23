@@ -70,6 +70,7 @@ fn counter_runs_end_to_end() {
     let run_options = RunOptions {
         stop_time: None,
         wave_file: Some(dir.join("counter_tb.fst")),
+        array_limit: 0,
     };
     let mut live = Vec::new();
     let ran = nvc
@@ -150,6 +151,7 @@ fn stop_time_ends_an_endless_simulation() {
     let run_options = RunOptions {
         stop_time: SimTime::parse("1us"),
         wave_file: None,
+        array_limit: 0,
     };
     let report = nvc.run("endless_tb", &run_options, &cancel, &mut ignore).unwrap();
     assert!(report.succeeded(), "{report:?}");
@@ -206,6 +208,7 @@ fn simulations_at_the_same_time_do_not_disturb_each_other() {
             let options = RunOptions {
                 stop_time: None,
                 wave_file: Some(wave_file.clone()),
+                array_limit: 0,
             };
             let ran = nvc.run("types_tb", &options, &cancel, &mut ignore).unwrap();
             assert!(ran.succeeded(), "{ran:?}");

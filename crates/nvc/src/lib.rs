@@ -52,7 +52,7 @@ pub use install::{
     installable_packages, installed_libraries, is_quartus_root, libexec_dir, quartus_root_from,
 };
 pub use locate::{LocateError, MINIMUM_VERSION, NvcInstall, Version, check_version, locate_nvc};
-pub use options::{Library, NvcOptions, RunOptions, VhdlStandard};
+pub use options::{DEFAULT_ARRAY_LIMIT, Library, NvcOptions, RunOptions, VhdlStandard};
 pub use output::OutputItem;
 pub use runner::{CancelToken, ProcessResult, Stream, run_process, run_process_with_env};
 pub use sim_messages::{parse_compact_line, parse_compact_output};

@@ -94,7 +94,8 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
   pan, two cursors, markers, edge snapping, find value, radix, colour,
   rename, groups, dividers; expand buses into bits; analog display for
   buses and reals; go to declaration (right-click a signal); Save image
-  (PNG); layouts saved per testbench and restored after re-runs.
+  (PNG); memories and other arrays (up to 1024 elements unless the
+  testbench's settings say otherwise), added as a group; layouts saved per testbench and restored after re-runs.
 - **CLI** (`cli`): `build` (with `--run TESTBENCH`), `run`, `install`.
 
 ### Decisions that shape future work

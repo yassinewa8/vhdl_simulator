@@ -662,6 +662,7 @@ pub fn run_testbench(
     let run_options = RunOptions {
         stop_time: testbench.stop_time,
         wave_file: wave_file.clone(),
+        array_limit: testbench.wave_arrays,
     };
     let io_error = |error| ProjectError::Io {
         path: install.program.clone(),

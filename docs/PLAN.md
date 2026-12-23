@@ -258,3 +258,9 @@ Append new decisions at the bottom: date, what was decided, and why.
   with settings of its own stays in project.toml and is offered again when
   the file is back. The VHDL standard is a project setting, so it isn't in
   the testbench settings (the mockup had it there).
+- **2026-12-23: Arrays (memories) are recorded by default, up to 1024
+  elements.** The user expected to see them. There is a limit because
+  nvc's time grows steeply with size (65536 words: a minute instead of 0.2
+  s); "Arrays up to" in the testbench's settings (`wave_arrays`) changes it.
+  An array is one entry in the signal tree and becomes one group in the
+  waves.

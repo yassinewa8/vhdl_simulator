@@ -232,10 +232,11 @@ impl Waveform {
     pub fn scope(&self, id: ScopeId) -> ScopeInfo {
         let hierarchy = self.hierarchy();
         let scope = &hierarchy[scope_ref(id)];
+        let path = vhdl_path(&scope.full_name(hierarchy));
         ScopeInfo {
             id,
-            name: scope.name(hierarchy).to_string(),
-            path: scope.full_name(hierarchy),
+            name: last_part(scope.name(hierarchy), &path),
+            path,
             kind: ScopeKind::from_wellen(scope.scope_type()),
             scopes: scope.scopes(hierarchy).map(|s| ScopeId(s.index())).collect(),
             signals: scope.vars(hierarchy).map(|v| SignalId(v.index())).collect(),
@@ -262,10 +263,11 @@ impl Waveform {
             SignalEncoding::Real => SignalKind::Real,
             SignalEncoding::String => SignalKind::Text,
         };
+        let path = vhdl_path(&var.full_name(hierarchy));
         SignalInfo {
             id,
-            name: var.name(hierarchy).to_string(),
-            path: var.full_name(hierarchy),
+            name: last_part(var.name(hierarchy), &path),
+            path,
             vhdl_type: var.vhdl_type_name(hierarchy).map(str::to_string),
             kind,
             direction: self.direction(id),
@@ -325,7 +327,7 @@ impl Waveform {
         let hierarchy = self.hierarchy();
         let found = hierarchy
             .all_vars()
-            .find(|&var| hierarchy[var].full_name(hierarchy).eq_ignore_ascii_case(path))
+            .find(|&var| vhdl_path(&hierarchy[var].full_name(hierarchy)).eq_ignore_ascii_case(path))
             .map(|var| SignalId(var.index()));
         // A bit of a bus, e.g. `top_tb.data(3)` (as saved in a layout).
         found.or_else(|| {
@@ -336,6 +338,21 @@ impl Waveform {
                 .into_iter()
                 .find(|&bit| bit.as_bit().is_some_and(|(_, position)| self.bit_label(bus, position) == index))
         })
+    }
+
+    /// Every signal inside an array, in order: its elements, or for an
+    /// array of arrays the elements of those.
+    pub fn array_elements(&self, array: ScopeId) -> Vec<SignalId> {
+        let info = self.scope(array);
+        let mut elements: Vec<SignalId> = info.scopes.iter().flat_map(|&inner| self.array_elements(inner)).collect();
+        elements.extend(info.signals);
+        elements
+    }
+
+    /// True for one element of an array, such as `mem(3)`.
+    pub fn is_array_element(&self, id: SignalId) -> bool {
+        let hierarchy = self.hierarchy();
+        hierarchy[var_ref(id.in_file())].name(hierarchy).starts_with('[')
     }
 
     /// Every signal in the file, for "add all" style features and tests.
@@ -433,6 +450,26 @@ impl Waveform {
     fn is_vhdl_time(&self, id: SignalId) -> bool {
         let hierarchy = self.hierarchy();
         hierarchy[var_ref(id.in_file())].vhdl_type_name(hierarchy) == Some("TIME")
+    }
+}
+
+/// A path from the file as VHDL writes it. nvc records element 3 of `mem`
+/// as `[3]` inside a scope `mem`; this turns `tb.mem.[3]` into `tb.mem(3)`.
+fn vhdl_path(path: &str) -> String {
+    // An extended identifier (`\a[0]\`) may really contain brackets.
+    if !path.contains('[') || path.contains('\\') {
+        return path.to_string();
+    }
+    path.replace(".[", "(").replace('[', "(").replace(']', ")")
+}
+
+/// A scope's or signal's name to go with its path. For an array element
+/// that's the array's name too: `mem(3)`, not just `(3)`.
+fn last_part(name: &str, path: &str) -> String {
+    if name.starts_with('[') {
+        path.rsplit('.').next().unwrap_or(path).to_string()
+    } else {
+        vhdl_path(name)
     }
 }
 

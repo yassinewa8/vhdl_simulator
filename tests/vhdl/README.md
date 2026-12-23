@@ -21,6 +21,9 @@ Current contents:
 - `waves/resolution_tb.vhd`: two drivers through all 81 std_logic pairs;
   the wave crate checks the result against the IEEE 1164 resolution table
 - `waves/types_tb.vhd`: one signal of each type the viewer must show
+- `waves/arrays_tb.vhd`: memories, arrays of arrays, of records and inside
+  a record; one word of each changes every 10 ns
+- `waves/port_slices_tb.vhd`: ports connected to parts of a bus
 - `waves/clock_tb.vhd`: 5 ns clock and 8-bit counter; 1 ms gives 200,001
   clock changes for testing queries on a busy signal
 - `bench/bench_tb.vhd`: generates big waveforms for the wave crate's

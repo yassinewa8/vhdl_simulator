@@ -68,6 +68,7 @@ pub fn run(args: RunArgs) -> ExitCode {
     let run_options = RunOptions {
         stop_time: args.stop_time,
         wave_file: args.wave.clone(),
+        array_limit: nvc::DEFAULT_ARRAY_LIMIT,
     };
 
     // Each step only runs if the previous one succeeded.
