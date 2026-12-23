@@ -13,7 +13,8 @@ use project::{BuildEvent, BuildPlan, BuildSummary, Project, plan_build, run_buil
 /// at the same moment, one occasionally failed with "fstWriterCreate
 /// failed" (seen twice in about 25 full test runs on Windows, never with
 /// one test alone), most likely the FST writer's temporary files
-/// colliding. The app only ever runs one simulation at a time.
+/// colliding. Each run now has its own temporary folder, which should make
+/// this unnecessary; it stays as a precaution.
 static ONE_SIMULATION_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// `run_testbench`, taking turns with the other tests.
@@ -308,4 +309,197 @@ fn run_tests_gives_every_testbench_a_result() {
     cancel.cancel();
     let results = project::run_tests(&project, &testbenches, &install, &cancel, &mut |_| {}).unwrap();
     assert!(results.is_empty(), "{results:?}");
+}
+
+/// Writes a small project of its own (unlike `copy_of_project`).
+fn small_project(test_name: &str, files: &[(&str, &str)]) -> Project {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test_name);
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    Project::load(&root).unwrap()
+}
+
+/// `library lib_b;` is legal in a file compiled before anything has gone
+/// into lib_b, and even if nothing ever does.
+#[test]
+fn a_library_can_be_named_before_anything_is_compiled_into_it() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let project = small_project(
+        "library_named_before_compiled",
+        &[
+            (
+                "project.toml",
+                r#"
+                [project]
+                name = "two"
+                [[library]]
+                name = "lib_a"
+                files = ["a.vhd"]
+                [[library]]
+                name = "lib_b"
+                files = ["b.vhd"]
+                "#,
+            ),
+            ("a.vhd", "library lib_b; package a is constant one : integer := 1; end package;"),
+            (
+                "b.vhd",
+                "library lib_a; package b is constant two : integer := lib_a.a.one + 1; end package;",
+            ),
+        ],
+    );
+    let (_, summary, events) = build(&project, &install);
+    assert_eq!(compiled_files(&events), ["a.vhd", "b.vhd"]);
+    assert!(summary.succeeded(), "{events:#?}");
+}
+
+/// Deleting or renaming a unit must not leave its compiled copy behind:
+/// a testbench still using it would pass with code that no longer exists.
+#[test]
+fn a_unit_missing_from_the_sources_is_not_used_any_more() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let project = small_project(
+        "unit_missing_from_the_sources",
+        &[
+            (
+                "project.toml",
+                r#"
+                [project]
+                name = "gone"
+                [[library]]
+                name = "work"
+                files = ["*.vhd"]
+                [[testbench]]
+                top = "tb"
+                "#,
+            ),
+            ("p.vhd", "package p is constant c : integer := 1; end package;"),
+            ("other.vhd", "entity other is end;"),
+            ("tb.vhd", "entity tb is end; architecture a of tb is begin assert work.p.c = 1; end;"),
+        ],
+    );
+    assert!(build(&project, &install).1.succeeded());
+
+    edit(&project, "p.vhd", "package p is", "package renamed is");
+    let (_, summary, events) = build(&project, &install);
+    assert_eq!(summary.failed, [PathBuf::from("tb.vhd")], "{events:#?}");
+    assert_eq!(summary.compiled, 2, "the library starts again from nothing");
+
+    edit(&project, "p.vhd", "package renamed is", "package p is");
+    assert!(build(&project, &install).1.succeeded());
+    std::fs::remove_file(project.root.join("p.vhd")).unwrap();
+    assert!(!build(&project, &install).1.succeeded());
+    std::fs::remove_file(project.root.join("tb.vhd")).unwrap();
+    assert!(build(&project, &install).1.succeeded());
+    let (_, summary, _) = build(&project, &install);
+    assert_eq!((summary.compiled, summary.up_to_date), (0, 1), "and no rebuild after that");
+}
+
+/// A design library next to one called `work`, a common layout. The second
+/// build used to fail: once `work` existed, nvc was told about it while
+/// compiling `rtl`, which it refuses.
+#[test]
+fn a_library_called_work_can_sit_next_to_others() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let project = small_project(
+        "library_called_work",
+        &[
+            (
+                "project.toml",
+                r#"
+                [project]
+                name = "layout"
+                [[library]]
+                name = "rtl"
+                files = ["dut.vhd"]
+                [[library]]
+                name = "work"
+                files = ["tb.vhd"]
+                [[testbench]]
+                top = "tb"
+                "#,
+            ),
+            ("dut.vhd", "entity dut is end; architecture a of dut is begin end;"),
+            (
+                "tb.vhd",
+                "library rtl; entity tb is end; architecture a of tb is begin u : entity rtl.dut; end;",
+            ),
+        ],
+    );
+    for change in ["first build", "changed"] {
+        edit(&project, "dut.vhd", "entity dut", &format!("-- {change}\nentity dut"));
+        let (plan, summary, events) = build(&project, &install);
+        assert!(summary.succeeded(), "{change}: {events:#?}");
+        let testbench = &project.config.testbenches[0];
+        let outcome =
+            run_testbench(&project, &plan, testbench, &install, &CancelToken::new(), &mut |_| {}).unwrap();
+        assert!(outcome.passed(), "{change}: {outcome:?}");
+    }
+}
+
+/// Running one testbench after a shared package changed recompiles the
+/// package but not files only the other testbench needs. Those must still
+/// be compiled when the other testbench's turn comes.
+#[test]
+fn files_left_out_of_a_run_are_not_forgotten() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let project = small_project(
+        "files_left_out_of_a_run",
+        &[
+            (
+                "project.toml",
+                r#"
+                [project]
+                name = "shared"
+                [[library]]
+                name = "work"
+                files = ["*.vhd"]
+                [[testbench]]
+                top = "tb1"
+                [[testbench]]
+                top = "tb2"
+                "#,
+            ),
+            ("p.vhd", "package p is constant c : integer := 1; end package;"),
+            (
+                "dut.vhd",
+                "entity dut is end; architecture a of dut is begin assert false report \"c=\" & integer'image(work.p.c) severity note; end;",
+            ),
+            (
+                "tb1.vhd",
+                "entity tb1 is end; architecture a of tb1 is begin assert work.p.c > 0; end;",
+            ),
+            (
+                "tb2.vhd",
+                "entity tb2 is end; architecture a of tb2 is begin u : entity work.dut; end;",
+            ),
+        ],
+    );
+    // Runs a testbench the way the Run button does, giving its messages.
+    let run = |top: &str| {
+        let mut plan = plan_build(&project, &version(&install), false).unwrap();
+        plan.limit_to(top).unwrap();
+        let cancel = CancelToken::new();
+        let summary = run_build(&project, &plan, &install, &cancel, &mut |_| {}).unwrap();
+        assert!(summary.succeeded(), "{summary:?}");
+        let testbench = project.config.testbenches.iter().find(|testbench| testbench.top == top).unwrap();
+        let mut messages = Vec::new();
+        let outcome = run_testbench(&project, &plan, testbench, &install, &cancel, &mut |event| {
+            if let BuildEvent::Output(OutputItem::SimMessage(message)) = event {
+                messages.push(message.message);
+            }
+        })
+        .unwrap();
+        assert!(outcome.passed(), "{outcome:?}");
+        messages
+    };
+    run("tb1");
+    assert_eq!(run("tb2"), ["c=1"]);
+
+    edit(&project, "p.vhd", ":= 1", ":= 2");
+    run("tb1");
+    assert_eq!(run("tb2"), ["c=2"]);
 }

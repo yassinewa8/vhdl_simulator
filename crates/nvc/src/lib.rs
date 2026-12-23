@@ -39,6 +39,7 @@ mod install;
 mod locate;
 mod options;
 mod output;
+mod run_temp_dir;
 mod runner;
 mod sim_messages;
 mod steps;

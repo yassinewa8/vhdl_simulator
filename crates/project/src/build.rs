@@ -10,7 +10,7 @@
 //! Both report progress through a callback taking a [`BuildEvent`], so the
 //! CLI can print it and the GUI can forward it to its window.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -19,8 +19,11 @@ use nvc::{CancelToken, Library, Nvc, NvcInstall, NvcOptions, OutputItem, Process
 use crate::config::{ProjectConfig, ProjectError, TestbenchConfig};
 use crate::files::{SourceFile, find_source_files};
 use crate::order::{build_graph, compile_order};
-use crate::scanner::{DesignUnit, Instance, UnitKind, scan};
-use crate::state::{BUILD_STATE_FILE_NAME, BuildSettings, BuildState, FileState, files_to_compile, fingerprint, state_key};
+use crate::scanner::{DesignUnit, Instance, ScannedFile, UnitKind, scan};
+use crate::state::{
+    BUILD_STATE_FILE_NAME, BuildSettings, BuildState, FileState, LibraryUnits, files_to_compile, fingerprint,
+    outdated_libraries, state_key,
+};
 
 /// A loaded project: its settings and where it lives.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,12 +96,19 @@ impl Project {
             options.search_paths.push(installed);
         }
         options.extra_analyse_args = self.config.project.analyse_args.clone();
+        // We compare contents, not dates. Without this, nvc keeps warning
+        // about files saved again without a change.
+        options.ignore_file_times = true;
 
         // Only map folders that exist: nvc warns about mapped libraries
-        // that aren't there yet (e.g. before the first build).
+        // that aren't there yet (e.g. before the first build). A library
+        // called `work` is left out: inside any other library the name
+        // `work` means that library itself, so nothing there can refer to
+        // it, and nvc refuses `--map=work:...`.
         for other in &self.config.libraries {
             let dir = self.library_dir(&other.name);
-            if !other.name.eq_ignore_ascii_case(library) && self.root.join(&dir).is_dir() {
+            let is_other = !other.name.eq_ignore_ascii_case(library) && !other.name.eq_ignore_ascii_case("work");
+            if is_other && self.root.join(&dir).is_dir() {
                 options.library_map.push(Library {
                     name: other.name.to_lowercase(),
                     dir,
@@ -143,9 +153,45 @@ pub struct BuildPlan {
     pub warnings: Vec<String>,
     settings: BuildSettings,
     previous: BuildState,
+    /// Every design unit in the sources, by library.
+    units: LibraryUnits,
+    /// Libraries (lower case) to empty before compiling, because they hold
+    /// something that's no longer in the sources.
+    outdated_libraries: HashSet<String>,
 }
 
 impl BuildPlan {
+    /// The build state just before compiling: everything about to be
+    /// compiled is forgotten, wanted now or not. If the build is cut short
+    /// by a crash or power failure, the next one starts from here.
+    fn state_before_compiling(&self) -> BuildState {
+        let files = self
+            .files
+            .iter()
+            .filter(|file| !file.needs_compile)
+            .filter_map(|file| {
+                let key = state_key(&file.source);
+                let state = self.previous.files.get(&key)?.clone();
+                Some((key, state))
+            })
+            .collect();
+        // What the library folders may hold after this build: what they
+        // hold now, plus anything in today's sources.
+        let mut compiled_units = self.units.clone();
+        for (library, units) in &mut compiled_units {
+            if !self.outdated_libraries.contains(library)
+                && let Some(compiled) = self.previous.compiled_units.get(library)
+            {
+                units.extend(compiled.iter().cloned());
+            }
+        }
+        BuildState {
+            settings: self.settings.clone(),
+            files,
+            compiled_units,
+        }
+    }
+
     /// How many files will be compiled.
     pub fn compile_count(&self) -> usize {
         self.files.iter().filter(|file| file.wanted && file.needs_compile).count()
@@ -257,13 +303,16 @@ pub fn plan_build(project: &Project, nvc_version: &str, force: bool) -> Result<B
     } else {
         BuildState::load(&project.state_file())
     };
-    let missing_libraries: HashSet<String> = project
+    let mut missing_libraries: HashSet<String> = project
         .config
         .libraries
         .iter()
         .filter(|library| !project.root.join(project.library_dir(&library.name)).is_dir())
         .map(|library| library.name.to_lowercase())
         .collect();
+    let units = units_by_library(project, &files, &scans);
+    let outdated_libraries = outdated_libraries(&previous.compiled_units, &units);
+    missing_libraries.extend(outdated_libraries.iter().cloned());
     let needs_compile = files_to_compile(
         &files,
         &graph,
@@ -300,7 +349,27 @@ pub fn plan_build(project: &Project, nvc_version: &str, force: bool) -> Result<B
         warnings,
         settings,
         previous,
+        units,
+        outdated_libraries,
     })
+}
+
+/// Every design unit in the sources, by library (with an entry for every
+/// library, even an empty one).
+fn units_by_library(project: &Project, files: &[SourceFile], scans: &[ScannedFile]) -> LibraryUnits {
+    let mut units: LibraryUnits = project
+        .config
+        .libraries
+        .iter()
+        .map(|library| (library.name.to_lowercase(), Default::default()))
+        .collect();
+    for (file, scan) in files.iter().zip(scans) {
+        units
+            .entry(file.library.to_lowercase())
+            .or_default()
+            .extend(scan.units.iter().map(DesignUnit::description));
+    }
+    units
 }
 
 /// Progress of a build or testbench run, as it happens.
@@ -400,27 +469,28 @@ pub fn run_build(
     cancel: &CancelToken,
     on_event: &mut dyn FnMut(BuildEvent),
 ) -> Result<BuildSummary, ProjectError> {
-    let mut new_state = BuildState {
-        settings: plan.settings.clone(),
-        files: BTreeMap::new(),
+    let mut new_state = plan.state_before_compiling();
+    let save_state = |state: &BuildState| {
+        let path = project.state_file();
+        state.save(&path).map_err(|error| ProjectError::Io { path, error })
     };
     let mut outcomes: Vec<FileOutcome> = Vec::with_capacity(plan.files.len());
     let total = plan.compile_count();
     let mut number = 0;
+    if total > 0 || !plan.outdated_libraries.is_empty() {
+        save_state(&new_state)?;
+        delete_libraries(project, &plan.outdated_libraries)?;
+        create_missing_libraries(project, install, cancel, on_event)?;
+    }
 
     for file in &plan.files {
         let key = state_key(&file.source);
         let outcome = if !file.wanted {
-            // Left alone: whatever was compiled before stays, and if it
-            // has changed it still needs compiling next time.
-            if let Some(old) = plan.previous.files.get(&key) {
-                new_state.files.insert(key, old.clone());
-            }
+            // Left alone. If it needs compiling it's already forgotten (see
+            // `state_before_compiling`), so the next build does it, even if
+            // it's only out of date because of a file compiled now.
             FileOutcome::NotNeeded
         } else if !file.needs_compile {
-            if let Some(old) = plan.previous.files.get(&key) {
-                new_state.files.insert(key, old.clone());
-            }
             FileOutcome::UpToDate
         } else if cancel.is_cancelled() {
             FileOutcome::Cancelled
@@ -448,7 +518,7 @@ pub fn run_build(
                 Ok(report) => report,
                 Err(error) => {
                     // Keep what was done so far before giving up.
-                    let _ = new_state.save(&project.state_file());
+                    let _ = save_state(&new_state);
                     return Err(ProjectError::Io {
                         path: install.program.clone(),
                         error,
@@ -477,10 +547,7 @@ pub fn run_build(
         outcomes.push(outcome);
     }
 
-    let state_file = project.state_file();
-    new_state
-        .save(&state_file)
-        .map_err(|error| ProjectError::Io { path: state_file, error })?;
+    save_state(&new_state)?;
 
     let count = |wanted: FileOutcome| outcomes.iter().filter(|&&outcome| outcome == wanted).count();
     Ok(BuildSummary {
@@ -497,6 +564,45 @@ pub fn run_build(
         not_needed: count(FileOutcome::NotNeeded),
         cancelled: count(FileOutcome::Cancelled) > 0,
     })
+}
+
+/// Deletes the compiled folders of `libraries` (lower case).
+fn delete_libraries(project: &Project, libraries: &HashSet<String>) -> Result<(), ProjectError> {
+    for library in libraries {
+        let folder = project.root.join(project.library_dir(library));
+        // Only ever delete something nvc made: it puts this file in every
+        // library folder.
+        if folder.join("_NVC_LIB").is_file() {
+            std::fs::remove_dir_all(&folder).map_err(|error| ProjectError::Io { path: folder, error })?;
+        }
+    }
+    Ok(())
+}
+
+/// Creates an empty folder for every project library that doesn't have one.
+///
+/// A file may say `library b;` without using anything from it, or before
+/// anything has been compiled into `b`. nvc rejects that if `b` doesn't
+/// exist at all, so (like `vlib` in Questa) all libraries are made first.
+fn create_missing_libraries(
+    project: &Project,
+    install: &NvcInstall,
+    cancel: &CancelToken,
+    on_event: &mut dyn FnMut(BuildEvent),
+) -> Result<(), ProjectError> {
+    for library in &project.config.libraries {
+        if cancel.is_cancelled() || project.root.join(project.library_dir(&library.name)).is_dir() {
+            continue;
+        }
+        project
+            .nvc_for_library(&library.name, install)
+            .create_work_library(cancel, &mut |item| on_event(BuildEvent::Output(item.clone())))
+            .map_err(|error| ProjectError::Io {
+                path: install.program.clone(),
+                error,
+            })?;
+    }
+    Ok(())
 }
 
 /// How a testbench run went: the elaborate report, then the run report
@@ -666,7 +772,8 @@ mod tests {
         }
         let mut state = BuildState {
             settings: plan.settings.clone(),
-            files: BTreeMap::new(),
+            files: Default::default(),
+            compiled_units: plan.units.clone(),
         };
         for file in &plan.files {
             let file_state = FileState {

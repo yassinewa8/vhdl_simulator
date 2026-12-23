@@ -7,7 +7,7 @@
 //! Contents are compared rather than dates, so touching a file or switching
 //! git branches back and forth doesn't cause needless rebuilds.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,15 @@ pub struct BuildState {
     /// Keyed by the file's path as shown in the project (`src/a.vhd`).
     #[serde(default)]
     pub files: BTreeMap<String, FileState>,
+    /// For each library (lower case), every design unit compiled into its
+    /// folder since the folder was made. nvc never removes a unit, so this
+    /// can include ones whose source is gone; see [`outdated_libraries`].
+    #[serde(default)]
+    pub compiled_units: LibraryUnits,
 }
+
+/// Descriptions of design units (see `DesignUnit::description`) by library.
+pub type LibraryUnits = BTreeMap<String, BTreeSet<String>>;
 
 impl BuildState {
     /// Reads the state file. A missing or unreadable file gives an empty
@@ -84,12 +92,30 @@ pub fn fingerprint(contents: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// Libraries whose compiled folder has to be emptied before building.
+///
+/// If a unit's source is deleted or renamed, its compiled copy stays in
+/// the library, and a testbench that still names it would run, and pass,
+/// using the old code. nvc can't remove a single unit, so the whole library
+/// is compiled again. `current` holds the units in today's sources. A
+/// library we have no record of counts as outdated too.
+pub fn outdated_libraries(previous: &LibraryUnits, current: &LibraryUnits) -> HashSet<String> {
+    current
+        .iter()
+        .filter(|(library, units)| match previous.get(*library) {
+            Some(compiled) => !compiled.is_subset(units),
+            None => true,
+        })
+        .map(|(library, _)| library.clone())
+        .collect()
+}
+
 /// Decides which files need compiling.
 ///
 /// - `order`: compile order (indexes into `files`)
 /// - `fingerprints`: each file's current fingerprint, same indexes as `files`
 /// - `missing_libraries`: libraries (lower case) whose output folder is
-///   gone, e.g. because the user deleted `build/`
+///   gone, e.g. because the user deleted `build/`, or about to be emptied
 ///
 /// A file needs compiling if it's new, changed, moved to another library,
 /// its library folder is missing, the build settings changed, or it needs
@@ -191,6 +217,10 @@ mod tests {
         BuildState {
             settings: settings(),
             files,
+            compiled_units: LibraryUnits::from([(
+                "work".to_string(),
+                BTreeSet::from(["package pkg".to_string(), "entity adder".to_string()]),
+            )]),
         }
     }
 
@@ -268,6 +298,20 @@ mod tests {
             &missing,
         );
         assert_eq!(decision, [true; 4]);
+    }
+
+    #[test]
+    fn library_holding_a_unit_that_is_gone_is_outdated() {
+        let units = |names: &[&str]| {
+            let names = names.iter().map(|name| name.to_string()).collect();
+            LibraryUnits::from([("work".to_string(), names)])
+        };
+        let outdated = HashSet::from(["work".to_string()]);
+        let compiled = units(&["entity a", "entity b"]);
+        assert_eq!(outdated_libraries(&compiled, &units(&["entity a", "entity b"])), HashSet::new());
+        assert_eq!(outdated_libraries(&compiled, &units(&["entity a", "entity b", "entity c"])), HashSet::new());
+        assert_eq!(outdated_libraries(&compiled, &units(&["entity a"])), outdated, "b is gone");
+        assert_eq!(outdated_libraries(&LibraryUnits::new(), &units(&["entity a"])), outdated, "no record");
     }
 
     #[test]

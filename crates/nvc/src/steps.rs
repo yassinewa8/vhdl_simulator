@@ -3,6 +3,7 @@
 //! This is the part other crates use. It combines the argument builder,
 //! the process runner and the right parser for each step.
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,8 @@ use crate::diagnostics::DiagnosticParser;
 use crate::locate::NvcInstall;
 use crate::options::{NvcOptions, RunOptions};
 use crate::output::OutputItem;
-use crate::runner::{CancelToken, ProcessResult, Stream, run_process};
+use crate::run_temp_dir::RunTempDir;
+use crate::runner::{CancelToken, ProcessResult, Stream, run_process_with_env};
 use crate::sim_messages::parse_compact_line;
 
 /// One of nvc's steps.
@@ -71,6 +73,18 @@ impl Nvc {
         }
     }
 
+    /// Creates the work library's folder, with nothing in it, so that other
+    /// files can already say `library NAME;`. Harmless if it exists.
+    pub fn create_work_library(
+        &self,
+        cancel: &CancelToken,
+        on_item: &mut dyn FnMut(&OutputItem),
+    ) -> std::io::Result<StepReport> {
+        self.create_work_library_parent()?;
+        let args = self.options.create_library_args();
+        self.run_step(Step::Analyse, &args, &[], cancel, on_item)
+    }
+
     /// Analyses `files` into the work library.
     ///
     /// `on_item` is called with each piece of output as soon as it's parsed,
@@ -83,7 +97,7 @@ impl Nvc {
     ) -> std::io::Result<StepReport> {
         self.create_work_library_parent()?;
         let args = self.options.analyse_args(files);
-        self.run_step(Step::Analyse, &args, cancel, on_item)
+        self.run_step(Step::Analyse, &args, &[], cancel, on_item)
     }
 
     /// Elaborates the design unit `top`, optionally overriding generics.
@@ -95,10 +109,15 @@ impl Nvc {
         on_item: &mut dyn FnMut(&OutputItem),
     ) -> std::io::Result<StepReport> {
         let args = self.options.elaborate_args(top, generics);
-        self.run_step(Step::Elaborate, &args, cancel, on_item)
+        self.run_step(Step::Elaborate, &args, &[], cancel, on_item)
     }
 
     /// Runs the already elaborated `top`.
+    ///
+    /// Each run gets its own temporary folder. nvc's waveform writer keeps
+    /// scratch files there, and on Windows two simulations running at once
+    /// can pick the same file name: one then fails to start, crashes, or
+    /// (worst) reports success with a damaged waveform.
     pub fn run(
         &self,
         top: &str,
@@ -107,13 +126,15 @@ impl Nvc {
         on_item: &mut dyn FnMut(&OutputItem),
     ) -> std::io::Result<StepReport> {
         let args = self.options.run_args(top, run);
-        self.run_step(Step::Run, &args, cancel, on_item)
+        let temp_dir = RunTempDir::create()?;
+        self.run_step(Step::Run, &args, &temp_dir.env(), cancel, on_item)
     }
 
     fn run_step(
         &self,
         step: Step,
         args: &[String],
+        env: &[(String, OsString)],
         cancel: &CancelToken,
         on_item: &mut dyn FnMut(&OutputItem),
     ) -> std::io::Result<StepReport> {
@@ -126,9 +147,10 @@ impl Nvc {
         // Analyse and elaborate print multi-line "full" diagnostics; run
         // prints one-line "compact" messages (see options.rs for why).
         let mut diagnostic_parser = DiagnosticParser::new();
-        let process = run_process(
+        let process = run_process_with_env(
             &self.program,
             args,
+            env,
             &self.working_dir,
             cancel,
             &mut |stream, line| match (stream, step) {

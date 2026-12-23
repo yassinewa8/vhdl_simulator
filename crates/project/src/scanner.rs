@@ -76,6 +76,22 @@ impl UnitKind {
     }
 }
 
+impl DesignUnit {
+    /// The unit as text, telling every unit in a library apart, e.g.
+    /// `architecture rtl of counter`.
+    pub fn description(&self) -> String {
+        let name = &self.name;
+        match &self.kind {
+            UnitKind::Entity => format!("entity {name}"),
+            UnitKind::Architecture { entity } => format!("architecture {name} of {entity}"),
+            UnitKind::Package => format!("package {name}"),
+            UnitKind::PackageBody => format!("package body {name}"),
+            UnitKind::Context => format!("context {name}"),
+            UnitKind::Configuration { entity } => format!("configuration {name} of {entity}"),
+        }
+    }
+}
+
 /// A name a file refers to. Lower case.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reference {

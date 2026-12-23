@@ -71,6 +71,9 @@ pub struct NvcOptions {
     pub search_paths: Vec<PathBuf>,
     /// Other libraries by name (`--map=NAME:PATH`).
     pub library_map: Vec<Library>,
+    /// Don't let nvc warn about units older than their source file. For
+    /// callers that track changes themselves.
+    pub ignore_file_times: bool,
     /// Extra options placed after `-a`, e.g. `--relaxed`.
     pub extra_analyse_args: Vec<String>,
     /// Extra options placed after `-e`, e.g. `--jit`.
@@ -96,10 +99,18 @@ impl NvcOptions {
             work,
             search_paths: Vec::new(),
             library_map: Vec::new(),
+            ignore_file_times: false,
             extra_analyse_args: Vec::new(),
             extra_elaborate_args: Vec::new(),
             extra_run_args: Vec::new(),
         }
+    }
+
+    /// Arguments for creating an empty work library.
+    pub fn create_library_args(&self) -> Vec<String> {
+        let mut args = self.global_args("full");
+        args.push("--init".to_string());
+        args
     }
 
     /// Arguments for analysing `files` into the work library.
@@ -112,9 +123,16 @@ impl NvcOptions {
     }
 
     /// Arguments for elaborating `top` with optional generic overrides.
+    ///
+    /// `--no-collapse` keeps every port a signal of its own. By default
+    /// nvc merges a port with the signal connected to it, and then an input
+    /// port connected to part of a bus (`port map (data(0))`) is recorded
+    /// in the waveform with the value of the whole bus. It doesn't add delta
+    /// cycles or change results.
     pub fn elaborate_args(&self, top: &str, generics: &[(String, String)]) -> Vec<String> {
         let mut args = self.global_args("full");
         args.push("-e".to_string());
+        args.push("--no-collapse".to_string());
         args.extend(self.extra_elaborate_args.iter().cloned());
         for (name, value) in generics {
             args.push(format!("-g{name}={value}"));
@@ -148,6 +166,9 @@ impl NvcOptions {
             format!("--work={}:{}", self.work.name, path_arg(&self.work.dir)),
             format!("--messages={message_style}"),
         ];
+        if self.ignore_file_times {
+            args.push("--ignore-time".to_string());
+        }
         for path in &self.search_paths {
             args.push(format!("-L{}", path_arg(path)));
         }
@@ -205,7 +226,7 @@ mod tests {
     fn elaborate_passes_generics() {
         let generics = [("WIDTH".to_string(), "16".to_string())];
         let args = options().elaborate_args("counter_tb", &generics);
-        assert_eq!(&args[3..], ["-e", "-gWIDTH=16", "counter_tb"]);
+        assert_eq!(&args[3..], ["-e", "--no-collapse", "-gWIDTH=16", "counter_tb"]);
     }
 
     #[test]
@@ -218,6 +239,7 @@ mod tests {
     #[test]
     fn libraries_and_extra_args_go_in_the_right_places() {
         let mut options = options();
+        options.ignore_file_times = true;
         options.search_paths = vec![PathBuf::from("C:/libs")];
         options.library_map = vec![Library {
             name: "util".to_string(),
@@ -230,12 +252,19 @@ mod tests {
         let analyse = options.analyse_args(&[PathBuf::from("a.vhd")]);
         assert_eq!(
             &analyse[3..],
-            ["-LC:/libs", "--map=util:build/util", "-a", "--relaxed", "a.vhd"]
+            [
+                "--ignore-time",
+                "-LC:/libs",
+                "--map=util:build/util",
+                "-a",
+                "--relaxed",
+                "a.vhd"
+            ]
         );
         let elaborate = options.elaborate_args("tb", &[("N".to_string(), "1".to_string())]);
-        assert_eq!(&elaborate[5..], ["-e", "--jit", "-gN=1", "tb"]);
+        assert_eq!(&elaborate[6..], ["-e", "--no-collapse", "--jit", "-gN=1", "tb"]);
         let run = options.run_args("tb", &RunOptions::default());
-        assert_eq!(&run[5..], ["-r", "--exit-severity=error", "tb"]);
+        assert_eq!(&run[6..], ["-r", "--exit-severity=error", "tb"]);
     }
 
     #[test]

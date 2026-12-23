@@ -112,12 +112,11 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
 - Highlighting and go-to-declaration read the source text (our scanner),
   not a full VHDL parser.
 
-### GUI rebuild in progress (branch `new-gui`)
+### GUI rebuild (done, merged into `main` 2026-12)
 
-The window is being rebuilt to match `mockup/index.html`; see the last
-decisions in `docs/PLAN.md` for the steps. All three steps (window frame,
-waves, workflow) are done; it hasn't been merged into `main` yet. "Left panel", "Libraries menu" and "Hierarchy" above are now the
-sidebar's Files, Libraries and Design views.
+The window was rebuilt to match `mockup/index.html`; see the last
+decisions in `docs/PLAN.md`. "Left panel", "Libraries menu" and
+"Hierarchy" above are now the sidebar's Files, Libraries and Design views.
 
 ### Next steps (the user picks; suggested order)
 
@@ -125,7 +124,9 @@ sidebar's Files, Libraries and Design views.
 2. Open in external editor; rebuild when files change; filter Problems.
 3. Phase 6 (command layer, console, Tcl `.do` compatibility), then Phase 7
    (installer, bundled nvc, first-run wizard).
-- Still pending from Phase 4: the user's comparison against Questa.
+- The user's Questa licence has expired, so there is no Questa to compare
+  with. Instead the simulator was checked against Python models on
+  2026-12-23 (see "Reliability check" in `docs/ARCHITECTURE.md`).
 
 ### Setting up on a new machine
 

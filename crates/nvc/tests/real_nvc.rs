@@ -186,3 +186,35 @@ fn cancel_stops_a_running_simulation() {
         started.elapsed()
     );
 }
+
+/// Simulations running at the same time (two app windows, or the app and
+/// the command-line tool) used to share nvc's scratch files. Out of 40 runs
+/// a few failed with "fstWriterCreate failed", crashed, or reported success
+/// with a damaged waveform.
+#[test]
+fn simulations_at_the_same_time_do_not_disturb_each_other() {
+    let Some(install) = find_nvc_or_skip() else { return };
+    let dir = scratch_dir("simulations_at_the_same_time");
+    let nvc = nvc_in(&install, &dir);
+    let cancel = CancelToken::new();
+    assert!(nvc.analyse(&[vhdl("waves/types_tb.vhd")], &cancel, &mut ignore).unwrap().succeeded());
+    assert!(nvc.elaborate("types_tb", &[], &cancel, &mut ignore).unwrap().succeeded());
+
+    let run_eight = &|worker: usize| {
+        for number in 0..8 {
+            let wave_file = dir.join(format!("{worker}_{number}.fst"));
+            let options = RunOptions {
+                stop_time: None,
+                wave_file: Some(wave_file.clone()),
+            };
+            let ran = nvc.run("types_tb", &options, &cancel, &mut ignore).unwrap();
+            assert!(ran.succeeded(), "{ran:?}");
+            assert!(std::fs::metadata(&wave_file).unwrap().len() > 0);
+        }
+    };
+    thread::scope(|scope| {
+        for worker in 0..6 {
+            scope.spawn(move || run_eight(worker));
+        }
+    });
+}

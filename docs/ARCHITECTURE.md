@@ -192,6 +192,18 @@ cargo clippy --workspace --all-targets -- -D warnings
   `https://api.github.com/repos/yassinewa8/vhdl_simulator/check-runs/<job id>/annotations`.
   The anonymous API allows 60 requests/hour — don't poll often.
 
+### Reliability check (2026-12-23)
+
+Done without Questa, comparing with Python and known answers: language
+rules (delta cycles, resolution, inertial delay, configurations, force...),
+262,500 arithmetic results, 429 random RTL designs cycle by cycle (simulated values
+and what the wave crate reads back), 713 builds of randomly edited
+projects, SHA-256, Intel `dcfifo`/`altsyncram`/`lpm_mult`, and the OSVVM
+AXI4 and UVVM UART testbenches. It found six problems, five of them listed
+in section 5, all fixed with tests. Known and left alone: nvc's
+`math_real.arctan` is accurate to about 8 digits, and arrays of vectors
+(memories) are only in the waves with `--dump-arrays`.
+
 ## 5. Gotchas already found (don't rediscover them)
 
 **Windows / tools**
@@ -260,9 +272,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 - egui's built-in text font has no `→ ← ●`; emoji (`➡ ⬅ ↔`) and `▶ •`
   work. Check new symbols with a screenshot.
-- Several nvc simulations starting at the same instant occasionally fail
-  with `fstWriterCreate failed` (FST temp files, most likely). Tests that
-  simulate take turns (`real_build.rs`); the app runs one at a time.
+- nvc simulations running at the same time share scratch files in the
+  temporary folder and disturb each other: `fstWriterCreate failed`, a
+  crash, or success with a damaged waveform. `Nvc::run` therefore gives
+  each run a temporary folder of its own (`run_temp_dir.rs`).
+- nvc merges ports with the signals connected to them, and then records
+  the **whole bus** for an input port connected to part of it
+  (`port map (data(0))`). We always elaborate with `--no-collapse`.
+- nvc never removes a unit from a library, so code whose source is deleted
+  or renamed would still run. `build-state.toml` lists what each library
+  holds, and a library with leftovers is rebuilt (`outdated_libraries`).
+- A library must exist before a file says `library x;`, so a build creates
+  all project libraries first (`nvc --init`).
+- nvc refuses `--map=work:...`; a project library called `work` is not
+  mapped for the others (they can't refer to it anyway).
 - nvc 1.23 `-i` (Tcl shell, commands on stdin): `run [T]`, `restart`,
   `examine /path`, `force`, `find`, `describe`, `exit` work; there is no
   `add wave` and `--wave` is rejected, so no waveform from the shell.

@@ -60,6 +60,11 @@ Checked 2026-10-10 (details and timings in `docs/phase3-design.md`).
   positional argument`). `scripts/real-waveforms.sh` runs them in a
   space-free temp folder.
 
+- **By default an input port connected to part of a bus is recorded with
+  the whole bus's value** (1.23.0, FST and VCD): `port map (data(0))` shows
+  all of `data`. Elaborating with `--no-collapse` records it correctly, with
+  no extra delta cycles and no measurable slowdown.
+
 ## Installing libraries (`--install`)
 
 Checked 2026-10-10 with OSVVM 2025.06a on Windows 11.
