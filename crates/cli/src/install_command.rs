@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 use nvc::{
-    CancelToken, InstallOptions, NvcInstall, default_library_dir, default_tcllib_dir, download_tcllib, find_bash,
-    find_quartus, install_package, installable_packages, installed_libraries, locate_nvc, quartus_root_from,
+    CancelToken, InstallOptions, NvcInstall, default_tcllib_dir, download_tcllib, find_bash,
+    find_quartus, install_package, installable_packages, installed_libraries, library_dirs, locate_nvc, quartus_root_from,
 };
 
 #[derive(Debug, Args)]
@@ -17,7 +17,7 @@ pub struct InstallArgs {
     pub package: Option<String>,
 
     /// Folder of Tcllib packages for the OSVVM install (TCLLIBPATH).
-    /// Default: ~/.cache/nvc-studio/tcllib/modules if it exists.
+    /// Default: the downloaded copy, or the one that came with the installer.
     #[arg(long)]
     pub tcllib: Option<PathBuf>,
 
@@ -32,7 +32,8 @@ pub struct InstallArgs {
     #[arg(long)]
     pub quartus: Option<PathBuf>,
 
-    /// Path to the nvc program. Default: search PATH.
+    /// Path to the nvc program. Default: the one that came with the
+    /// installer, else search PATH.
     #[arg(long)]
     pub nvc: Option<PathBuf>,
 }
@@ -131,19 +132,15 @@ fn install_one(install: &NvcInstall, package: &str, options: &InstallOptions) ->
 /// What can be installed and what is installed already.
 fn describe_libraries(install: &NvcInstall) -> String {
     let mut text = format!("Packages nvc can install: {}\n", installable_packages(install).join(", "));
-    match default_library_dir() {
-        Some(dir) => {
-            let installed = installed_libraries(&dir);
-            if installed.is_empty() {
-                text.push_str(&format!("Nothing installed yet in {}\n", dir.display()));
-            } else {
-                text.push_str(&format!("Installed in {}:\n", dir.display()));
-                for library in installed {
-                    text.push_str(&format!("  {library}\n"));
-                }
-            }
+    let dirs = library_dirs(install);
+    for dir in &dirs {
+        text.push_str(&format!("Installed in {}:\n", dir.display()));
+        for library in installed_libraries(dir) {
+            text.push_str(&format!("  {library}\n"));
         }
-        None => text.push_str("Could not find your home folder.\n"),
+    }
+    if dirs.is_empty() {
+        text.push_str("No libraries installed yet.\n");
     }
     text
 }

@@ -234,7 +234,7 @@ fn error_skips_dependents_but_builds_independent_files() {
 #[test]
 fn project_using_installed_osvvm_builds_and_passes() {
     let Some(install) = find_nvc_or_skip() else { return };
-    let osvvm_installed = nvc::default_library_dir().is_some_and(|dir| dir.join("OSVVM.08").is_dir());
+    let osvvm_installed = nvc::library_dirs(&install).iter().any(|dir| dir.join("OSVVM.08").is_dir());
     if !osvvm_installed {
         assert!(
             std::env::var_os("OSVVM_REQUIRED").is_none(),
@@ -244,6 +244,8 @@ fn project_using_installed_osvvm_builds_and_passes() {
         return;
     }
     let project = copy_of_project("osvvm_tb", "project_using_installed_osvvm");
+    // OSVVM's usual ending, which writes report files as well as printing.
+    edit(&project, "tb/parity_tb.vhd", "ReportAlerts", "EndOfTestReports");
 
     let (plan, summary, events) = build(&project, &install);
     assert!(summary.succeeded(), "{events:#?}");
@@ -268,6 +270,7 @@ fn project_using_installed_osvvm_builds_and_passes() {
         text.iter().any(|line| line.contains("DONE   PASSED") && line.contains("Affirmations Checked: 100")),
         "{text:#?}"
     );
+    assert!(project.root.join("OsvvmTemp_NVC").join("OsvvmRun.yml").is_file());
 }
 
 /// Three testbenches that pass, fail and don't compile.

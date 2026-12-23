@@ -19,11 +19,15 @@ use nvc::{CancelToken, Library, Nvc, NvcInstall, NvcOptions, OutputItem, Process
 use crate::config::{ProjectConfig, ProjectError, TestbenchConfig};
 use crate::files::{SourceFile, find_source_files};
 use crate::order::{build_graph, compile_order};
-use crate::scanner::{DesignUnit, Instance, ScannedFile, UnitKind, scan};
+use crate::scanner::{DesignUnit, Instance, Reference, ScannedFile, UnitKind, scan};
 use crate::state::{
     BUILD_STATE_FILE_NAME, BuildSettings, BuildState, FileState, LibraryUnits, files_to_compile, fingerprint,
     outdated_libraries, state_key,
 };
+
+/// Where OSVVM, compiled with nvc's install script, writes its reports,
+/// relative to the folder nvc runs in. The name is fixed inside OSVVM.
+const OSVVM_REPORT_DIR: &str = "OsvvmTemp_NVC";
 
 /// A loaded project: its settings and where it lives.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,12 +93,9 @@ impl Project {
         options.search_paths = self.config.external.search_paths.clone();
         // Libraries installed with `nvc --install` (OSVVM, UVVM, ...). nvc
         // only finds this folder by itself through the HOME variable,
-        // which Windows programs normally don't have, so name it.
-        if let Some(installed) = nvc::default_library_dir()
-            && installed.is_dir()
-        {
-            options.search_paths.push(installed);
-        }
+        // which Windows programs normally don't have, so name it. The
+        // ones that came with our installer are named the same way.
+        options.search_paths.extend(nvc::library_dirs(install));
         options.extra_analyse_args = self.config.project.analyse_args.clone();
         // We compare contents, not dates. Without this, nvc keeps warning
         // about files saved again without a change.
@@ -137,6 +138,8 @@ pub struct PlannedFile {
     /// Always earlier positions.
     pub needs: Vec<usize>,
     pub fingerprint: String,
+    /// Whether the file itself refers to anything in the OSVVM library.
+    pub uses_osvvm: bool,
     /// False if the file is unchanged since it was last compiled.
     pub needs_compile: bool,
     /// False if this build leaves the file out because the testbench being
@@ -239,6 +242,12 @@ impl BuildPlan {
         Some(needed)
     }
 
+    /// Whether the entity `top`, or anything it needs, uses OSVVM.
+    fn uses_osvvm(&self, top: &str) -> bool {
+        let needed = self.files_needed_by(top).unwrap_or_default();
+        self.files.iter().zip(needed).any(|(file, needed)| needed && file.uses_osvvm)
+    }
+
     /// The library holding the entity (or configuration) called `name`.
     pub fn library_of(&self, name: &str) -> Option<&str> {
         let name = name.to_lowercase();
@@ -337,6 +346,7 @@ pub fn plan_build(project: &Project, nvc_version: &str, force: bool) -> Result<B
             instances: scans[index].instances.clone(),
             needs: graph.dependencies[index].iter().map(|d| position[d.file]).collect(),
             fingerprint: fingerprints[index].clone(),
+            uses_osvvm: refers_to_osvvm(&scans[index]),
             needs_compile: needs_compile[index],
             wanted: true,
         })
@@ -653,6 +663,13 @@ pub fn run_testbench(
         nvc.options.extra_run_args.extend(testbench.wave_args.iter().cloned());
     }
 
+    // OSVVM's end-of-test reports go in this folder, and the simulation
+    // stops with an error if it isn't there. OSVVM's own scripts create it.
+    if plan.uses_osvvm(&testbench.top) {
+        let folder = project.root.join(OSVVM_REPORT_DIR);
+        std::fs::create_dir_all(&folder).map_err(|error| ProjectError::Io { path: folder, error })?;
+    }
+
     let top = testbench.top.to_lowercase();
     let generics: Vec<(String, String)> = testbench
         .generics
@@ -694,6 +711,12 @@ pub fn run_testbench(
         .map(|file| project.root.join(file))
         .filter(|file| reports.len() == 2 && file.is_file());
     Ok(TestbenchOutcome { reports, wave_file })
+}
+
+fn refers_to_osvvm(scan: &ScannedFile) -> bool {
+    scan.references
+        .iter()
+        .any(|reference| matches!(reference, Reference::Selected { library, .. } if library == "osvvm"))
 }
 
 /// `name` with anything other than letters, digits, `_` and `-` replaced
@@ -830,8 +853,7 @@ mod tests {
         assert_eq!(nvc.options.extra_analyse_args, ["--relaxed"]);
         // The project's own search path first, then installed libraries.
         assert_eq!(nvc.options.search_paths[0], PathBuf::from("C:/libs"));
-        let installed = nvc::default_library_dir().filter(|dir| dir.is_dir());
-        assert_eq!(nvc.options.search_paths.get(1), installed.as_ref());
+        assert_eq!(nvc.options.search_paths[1..], nvc::library_dirs(&install));
         let mapped: Vec<&str> = nvc.options.library_map.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(mapped, ["unisim"]);
         assert_eq!(nvc.working_dir, project.root);
@@ -841,6 +863,20 @@ mod tests {
         let nvc = project.nvc_for_library("design", &install);
         let mapped: Vec<&str> = nvc.options.library_map.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(mapped, ["util", "unisim"]);
+    }
+
+    #[test]
+    fn osvvm_is_noticed_only_where_it_is_used() {
+        let osvvm_tb = "library osvvm;\ncontext osvvm.OsvvmContext;\nentity osvvm_tb is end;";
+        let (_dir, project) = project_with(
+            "osvvm_is_noticed_only_where_it_is_used",
+            "[project]\nname = \"p\"\n[[library]]\nname = \"lib\"\nfiles = [\"*.vhd\"]\n",
+            &[("osvvm_tb.vhd", osvvm_tb), ("plain_tb.vhd", "entity plain_tb is end;")],
+        );
+        let plan = plan_build(&project, "1.23.0", false).unwrap();
+        assert!(plan.uses_osvvm("OSVVM_TB"));
+        assert!(!plan.uses_osvvm("plain_tb"));
+        assert!(!plan.uses_osvvm("no_such_tb"));
     }
 
     #[test]

@@ -15,7 +15,7 @@ progress and decisions. Update it at the end of each phase.
 | 4 | Waveform viewer UI: zoom/pan, std_logic colours, cursors, navigation, display options, saved layouts and auto-reload | Built; real-use checks pending (Questa comparison, a real debug session) |
 | 5 | Source, diagnostics and hierarchy: source viewer, external editor, diagnostics panel, instance browser | In progress: editor tabs, source hierarchy, go to declaration done; error-to-line, assert-to-time, external editor, file watching, filters to do |
 | 6 | Scripting and settings: command layer, console, Tcl `.do` compatibility, headless `cli build`/`cli test`, themes | Not started |
-| 7 | Packaging and performance: installers, first-run wizard, profiling, robustness | Not started |
+| 7 | Packaging and performance: installers, first-run wizard, profiling, robustness | Windows installer done; rest not started |
 | Later | Interactive debugging (VHPI plugin, needs licensing advice) and code coverage view | Not started |
 
 MVP = phases 0 to 4.
@@ -264,3 +264,17 @@ Append new decisions at the bottom: date, what was decided, and why.
   s); "Arrays up to" in the testbench's settings (`wave_arrays`) changes it.
   An array is one entry in the signal tree and becomes one group in the
   waves.
+- **2026-12-23: One Windows installer with nvc inside** (Inno Setup;
+  `scripts/installer/`). The user wanted one thing to install. Writing our
+  own simulator engine was considered and rejected: nvc stays, as a
+  separate program in the `nvc` folder next to ours, with its licence and
+  exact source (GPLv3). The app prefers that nvc to one on PATH. Installs
+  for the current user, without an administrator.
+- **2026-12-23: OSVVM and UVVM are tick boxes in the installer, shipped
+  already compiled** by the same nvc. Installing them then needs no Tcl,
+  git, bash or internet. They go in the installation's `libraries` folder,
+  used only with the nvc that compiled them; the user's own installs in
+  `~/.nvc/lib` are looked at first. Tcllib is shipped too (the user's
+  wish), so reinstalling OSVVM from the app no longer downloads it; that
+  still needs Git for Windows. The Quartus libraries are not shipped:
+  they are Intel's, and compiled from the user's own Quartus.

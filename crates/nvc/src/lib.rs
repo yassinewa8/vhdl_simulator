@@ -30,9 +30,11 @@
 //! - `sim_messages`: parse simulation output
 //! - `steps`: all of the above together, one method per step
 //! - `format`: parsed output as text, for printing or a log window
+//! - `bundle`: the nvc and libraries that come with our installer
 //! - `install`: installing OSVVM/UVVM etc. with nvc's install scripts
 //! - `tcllib`: the Tcl scripts the OSVVM install needs, and downloading them
 
+mod bundle;
 mod diagnostics;
 mod format;
 mod install;
@@ -45,6 +47,7 @@ mod sim_messages;
 mod steps;
 mod tcllib;
 
+pub use bundle::library_dirs;
 pub use diagnostics::{DiagnosticParser, parse_full_output};
 pub use format::format_item;
 pub use install::{

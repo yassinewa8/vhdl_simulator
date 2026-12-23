@@ -14,7 +14,8 @@ use crate::worker::Job;
 
 /// Packages offered under Libraries. nvc can install more (see
 /// `cli install`); these are the common verification libraries.
-const LIBRARY_PACKAGES: [(&str, &str); 2] = [("osvvm", "OSVVM"), ("uvvm", "UVVM")];
+/// Package, name to show, and one of its libraries (to tell if it's there).
+const LIBRARY_PACKAGES: [(&str, &str, &str); 2] = [("osvvm", "OSVVM", "osvvm"), ("uvvm", "UVVM", "uvvm_util")];
 
 /// What the sidebar can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,8 +304,9 @@ impl StudioApp {
         title(ui, "Libraries");
         ui.spacing_mut().item_spacing.y = 5.0;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (package, label) in LIBRARY_PACKAGES {
-                let button = egui::Button::new(format!("Install {label}"));
+            for (package, label, library) in LIBRARY_PACKAGES {
+                let action = if self.state.is_installed(library) { "Reinstall" } else { "Install" };
+                let button = egui::Button::new(format!("{action} {label}"));
                 if ui
                     .add_enabled(!self.state.is_busy(), button)
                     .on_hover_text("Downloads and compiles it into ~/.nvc/lib (can take a minute)")

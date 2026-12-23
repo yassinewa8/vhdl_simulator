@@ -4,6 +4,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::bundle::bundled_nvc;
+use crate::runner::hide_console_window;
+
 /// The oldest nvc we support. Its output format is the one recorded in
 /// `docs/nvc-cli-notes.md` and `tests/fixtures/nvc/`.
 pub const MINIMUM_VERSION: Version = Version {
@@ -113,7 +116,8 @@ impl std::error::Error for LocateError {}
 /// Finds nvc and checks its version.
 ///
 /// Looks at `configured` first if given (e.g. a path from the user's
-/// settings), otherwise searches PATH and then the standard install folder.
+/// settings), otherwise takes the nvc that came with our installer, then
+/// searches PATH and then nvc's standard install folder.
 pub fn locate_nvc(configured: Option<&Path>) -> Result<NvcInstall, LocateError> {
     let candidates = match configured {
         Some(path) => vec![path.to_path_buf()],
@@ -129,8 +133,10 @@ pub fn locate_nvc(configured: Option<&Path>) -> Result<NvcInstall, LocateError> 
 
 /// Runs `nvc --version` and checks it's new enough.
 pub fn check_version(program: &Path) -> Result<NvcInstall, LocateError> {
-    let output = Command::new(program)
-        .arg("--version")
+    let mut command = Command::new(program);
+    command.arg("--version");
+    hide_console_window(&mut command);
+    let output = command
         .output()
         .map_err(|error| LocateError::CannotRun {
             program: program.to_path_buf(),
@@ -156,12 +162,14 @@ pub fn check_version(program: &Path) -> Result<NvcInstall, LocateError> {
     })
 }
 
-/// Where to look when no path is configured: every PATH folder, then the
-/// folder the Windows installer uses (in case PATH hasn't been refreshed).
+/// Where to look when no path is configured: the nvc that came with our
+/// installer (the version we test with), every PATH folder, then the
+/// folder nvc's own Windows installer uses (in case PATH hasn't been refreshed).
 fn default_candidates() -> Vec<PathBuf> {
     let file_name = format!("nvc{}", std::env::consts::EXE_SUFFIX);
     let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let mut candidates = candidates_on_path(&path_var, &file_name);
+    let mut candidates: Vec<PathBuf> = bundled_nvc().into_iter().collect();
+    candidates.extend(candidates_on_path(&path_var, &file_name));
 
     if cfg!(windows)
         && let Some(program_files) = std::env::var_os("ProgramFiles")

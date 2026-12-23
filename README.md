@@ -27,6 +27,22 @@ Options: `--std 2008`, `--stop-time 10us`, `-g NAME=VALUE`, `--work DIR`,
 `--wave FILE.fst`, `--nvc PATH`. See `cargo run -p cli -- run --help`.
 The exit code is 0 if everything passed, 1 otherwise.
 
+## Windows installer
+
+`NVC-Studio-<version>-setup.exe` installs everything needed to simulate:
+the app, the nvc simulator inside it, and (two tick boxes) the OSVVM and
+UVVM verification libraries, ready to use. It needs no administrator.
+nvc is a separate program under the GPL; its licence and source code are in
+the installed `licences` folder.
+
+To make the installer, in Git Bash (what it needs is listed at the top of
+the script):
+
+```bash
+bash scripts/installer/build-installer.sh   # result in target/installer/output
+bash scripts/installer/check-installer.sh   # installs it, tries it, uninstalls it
+```
+
 ## Building
 
 ### Prerequisites

@@ -13,6 +13,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::bundle::bundled_tcllib;
 use crate::install::Bash;
 use crate::runner::{CancelToken, run_process, run_process_with_env};
 
@@ -33,11 +34,12 @@ fn tcllib_home() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join(".cache").join("nvc-studio").join("tcllib"))
 }
 
-/// The packages in our own copy of Tcllib, if we have one:
-/// `~/.cache/nvc-studio/tcllib/modules`.
+/// The packages in our own copy of Tcllib, if we have one: the downloaded
+/// one (`~/.cache/nvc-studio/tcllib/modules`), or the one that came with
+/// our installer.
 pub fn default_tcllib_dir() -> Option<PathBuf> {
-    let dir = tcllib_home()?.join("modules");
-    dir.is_dir().then_some(dir)
+    let downloaded = tcllib_home().map(|home| home.join("modules")).filter(|dir| dir.is_dir());
+    downloaded.or_else(bundled_tcllib)
 }
 
 /// Why Tcllib couldn't be downloaded.

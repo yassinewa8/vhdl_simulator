@@ -62,7 +62,8 @@ testable without a GUI. NVC is GPL: only ever run it as a process.
 ### nvc (`crates/nvc`)
 | File | Holds |
 |---|---|
-| `locate.rs` | Find nvc (PATH, then `C:\Program Files\NVC`), check version ≥ 1.23.0. |
+| `bundle.rs` | What our installer puts next to the program: nvc, compiled libraries, Tcllib. `library_dirs` lists every installed-library folder. |
+| `locate.rs` | Find nvc (ours if installed with the installer, PATH, then `C:\Program Files\NVC`), check version ≥ 1.23.0. |
 | `options.rs` | `NvcOptions` → argument lists per step (`-L`, `--map`, extra args). |
 | `runner.rs` | `run_process(_with_env)`: spawn, stream lines from stdout/stderr via reader threads, cancel by killing. |
 | `diagnostics.rs` / `sim_messages.rs` | Parsers: "full" style (analyse/elaborate) and "compact" style (run). |
@@ -304,6 +305,28 @@ in section 5, all fixed with tests. Known and left alone: nvc's
 - egui screenshots (`ViewportCommand::Screenshot`) arrive as
   `Event::Screenshot` in a *later* frame; request repaints until then or an
   idle window never gets it.
+
+### Installer (`scripts/installer/`)
+
+- `build-installer.sh` collects everything in `target/installer/stage`
+  (one folder per tick box) and runs Inno Setup on `nvc-studio.iss`;
+  `check-installer.sh` tries the result with an empty PATH and home folder.
+- For a new nvc version change `NVC_VERSION` and the checksum in the
+  script, and `licences/README.txt`. Compiled libraries only suit the nvc
+  that made them, so they are always recompiled.
+- OSVVM stores the folder it was compiled in; `OsvvmScriptSettingsPkg_local.vhd`
+  (an override OSVVM itself supports) keeps the packager's path out. nvc
+  packs strings, so searching the library files for a path finds nothing
+  even when it's there: print `OSVVM_HOME_DIRECTORY` instead.
+- Rust programs contain source paths, so the script shortens them
+  (`--remap-path-prefix`), and link the C runtime in (`crt-static`):
+  otherwise they don't start on a PC without Microsoft's runtime.
+- The Tcllib inside nvc's own folder is for Tcl 9 only; Git's `tclsh` is
+  8.6, hence our separate copy.
+- OSVVM's `EndOfTestReports` needs the folder `OsvvmTemp_NVC` where the
+  simulation runs; `run_testbench` creates it if the testbench uses OSVVM.
+- The setup file isn't signed, so Windows shows an "unknown publisher"
+  warning.
 
 ## 6. Ideas and loose ends noted along the way
 

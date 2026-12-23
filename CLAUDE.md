@@ -56,8 +56,8 @@ command line and output look like is recorded in `docs/nvc-cli-notes.md`.
 
 ## Notes
 
-- If the `nvc` binary is ever bundled in an installer, ship its licence text
-  and a link to its source alongside it, as a separate executable.
+- The installer bundles the `nvc` binary: always ship its licence text and
+  exact source alongside it, as a separate executable.
 - Interactive debugging via a plugin loaded into the NVC process (VHPI) is a
   licensing grey area. Don't build it without the user's explicit go-ahead.
 
@@ -107,9 +107,9 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
   meant re-simulating from 0, and the user only wants a genuine
   ModelSim-style continue/pause. Revisit if nvc's shell gains waveform
   output; the VHPI route needs the user's approval (see Notes).
-- Bundling nvc into one installer is possible (ship it as a separate
-  program with its licence and exact source; ~74 MB folder) and is the
-  Phase 7 plan. The user deferred it; don't start without asking.
+- The Windows installer (`scripts/installer/`) contains nvc as a separate
+  program with its licence and exact source, and OSVVM/UVVM ready-compiled
+  as tick boxes. See the 2026-12-23 decisions in `docs/PLAN.md`.
 - Highlighting and go-to-declaration read the source text (our scanner),
   not a full VHDL parser.
 
@@ -123,8 +123,8 @@ decisions in `docs/PLAN.md`. "Left panel", "Libraries menu" and
 
 1. `cli test` with JUnit XML (`project::run_tests` does the running).
 2. Open in external editor; rebuild when files change; filter Problems.
-3. Phase 6 (command layer, console, Tcl `.do` compatibility), then Phase 7
-   (installer, bundled nvc, first-run wizard).
+3. Code coverage (nvc can collect it) and a memory table view.
+4. Phase 6 (command layer, console, Tcl `.do` compatibility).
 - The user's Questa licence has expired, so there is no Questa to compare
   with. Instead the simulator was checked against Python models on
   2026-12-23 (see "Reliability check" in `docs/ARCHITECTURE.md`).

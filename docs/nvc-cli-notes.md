@@ -115,7 +115,8 @@ Checked 2026-10-10 with OSVVM 2025.06a on Windows 11.
   `** Error: library OSVVM not found`. So we always pass
   `-L <USERPROFILE>/.nvc/lib`; the `.08`/`.19` choice works with `-L` too.
 - OSVVM's `EndOfTestReports` fails outside OSVVM's own Tcl flow
-  (`failed to open OsvvmTemp_NVC/OsvvmRun.yml`); use `ReportAlerts`.
+  (`failed to open OsvvmTemp_NVC/OsvvmRun.yml`) unless the folder
+  `OsvvmTemp_NVC` exists; the app creates it before a run.
   OSVVM's report lines go to **stdout**.
 
 ### Quartus (Intel/Altera vendor libraries)

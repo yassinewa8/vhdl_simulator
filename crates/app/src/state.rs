@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nvc::{NvcInstall, default_library_dir, installed_libraries, locate_nvc};
+use nvc::{NvcInstall, installed_libraries, library_dirs, locate_nvc};
 use project::{
     BuildPlan, PlannedFile, Project, ProjectError, TestbenchConfig, UnitKind, create_project, entity_generics,
     looks_like_testbench, plan_build, scan, update_testbench,
@@ -68,7 +68,8 @@ pub struct AppState {
     /// the main area whatever that shows).
     pub messages: MessageTab,
     pub messages_open: bool,
-    /// Library folders in `~/.nvc/lib`, for the Libraries menu.
+    /// Installed library folders (`~/.nvc/lib` and those that came with
+    /// our installer), for the Libraries view.
     pub installed: Vec<String>,
     /// The package whose install stopped because Tcllib is missing, while
     /// the user is being asked whether to download it.
@@ -118,6 +119,7 @@ impl AppState {
         match locate_nvc(Some(program)) {
             Ok(install) => {
                 self.nvc = Ok(install);
+                self.refresh_installed();
                 self.refresh_plan();
                 true
             }
@@ -557,9 +559,19 @@ impl AppState {
     }
 
     pub fn refresh_installed(&mut self) {
-        self.installed = default_library_dir()
-            .map(|dir| installed_libraries(&dir))
-            .unwrap_or_default();
+        let dirs = self.nvc.as_ref().map(library_dirs).unwrap_or_default();
+        self.installed = dirs.iter().flat_map(|dir| installed_libraries(dir)).collect();
+        self.installed.sort();
+        self.installed.dedup();
+    }
+
+    /// Whether a library called `name` is installed, for any VHDL standard:
+    /// `osvvm` finds the folder `OSVVM.08`.
+    pub fn is_installed(&self, name: &str) -> bool {
+        self.installed.iter().any(|folder| {
+            let library = folder.split('.').next().unwrap_or(folder);
+            library.eq_ignore_ascii_case(name)
+        })
     }
 
     /// Runs every testbench that can run, one after another.
@@ -1158,6 +1170,15 @@ mod tests {
         state.save_testbench_settings(&settings).unwrap();
         state.show_time(problem.link.as_ref().unwrap());
         assert!(state.session.log.last().unwrap().text.contains("doesn't record waves"));
+    }
+
+    #[test]
+    fn an_installed_library_is_found_whatever_its_standard() {
+        let mut state = AppState::new(RecentProjects::default());
+        state.installed = vec!["OSVVM.08".to_string(), "lpm".to_string()];
+        assert!(state.is_installed("osvvm"));
+        assert!(state.is_installed("lpm"));
+        assert!(!state.is_installed("uvvm_util"));
     }
 
     #[test]
