@@ -35,8 +35,25 @@ UVVM verification libraries, ready to use. It needs no administrator.
 nvc is a separate program under the GPL; its licence and source code are in
 the installed `licences` folder.
 
-To make the installer, in Git Bash (what it needs is listed at the top of
-the script):
+### Making a release
+
+GitHub makes the installer (`.github/workflows/release.yml`):
+
+1. Set the new `version` in `Cargo.toml`, build once (this updates
+   `Cargo.lock`), commit and push to `main`.
+2. Mark that commit with the same version and push the mark:
+   `git tag v0.2.0`, then `git push origin v0.2.0`.
+3. GitHub runs all tests, makes the installer, tries it out and puts it in a
+   draft on the Releases page. Try it, then press Publish.
+
+To get an installer without a release: Actions, Installer, Run workflow.
+
+To move to a new nvc, OSVVM or UVVM: change `scripts/installer/versions.env`
+on a branch and push it. GitHub then tests and makes an installer with the
+new versions; merge the branch if that passes.
+
+To make it on your own computer, in Git Bash (tools are downloaded the first
+time, into `target/installer`):
 
 ```bash
 bash scripts/installer/build-installer.sh   # result in target/installer/output

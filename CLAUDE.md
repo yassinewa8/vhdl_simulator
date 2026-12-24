@@ -109,7 +109,9 @@ testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
   output; the VHPI route needs the user's approval (see Notes).
 - The Windows installer (`scripts/installer/`) contains nvc as a separate
   program with its licence and exact source, and OSVVM/UVVM ready-compiled
-  as tick boxes. See the 2026-12-23 decisions in `docs/PLAN.md`.
+  as tick boxes. GitHub makes it when a `v*` tag is pushed, as a draft
+  release (`release.yml`; steps in `README.md`); versions are in
+  `scripts/installer/versions.env`. Tag only when the user asks.
 - Highlighting and go-to-declaration read the source text (our scanner),
   not a full VHDL parser.
 

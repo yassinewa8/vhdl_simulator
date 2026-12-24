@@ -6,12 +6,12 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # not tags: release.yml runs these checks for them
   pull_request:
+  workflow_call: # from release.yml
 
 env:
   CARGO_TERM_COLOR: always
-  # Must match nvc::MINIMUM_VERSION (and the fixtures in tests/fixtures/nvc).
-  NVC_VERSION: 1.23.0
 
 jobs:
   check:
@@ -25,6 +25,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # The nvc to test with, among others.
+      - name: Read versions.env
+        shell: bash
+        run: grep -E '^[A-Z]' scripts/installer/versions.env >> "$GITHUB_ENV"
 
       # eframe needs these system libraries to build on Linux (X11/Wayland).
       - name: Install Linux GUI libraries

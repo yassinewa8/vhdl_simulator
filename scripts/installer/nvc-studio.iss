@@ -1,5 +1,6 @@
 ; The Windows installer, built with Inno Setup by build-installer.sh, which
-; passes AppVersion, StageDir (the files to install) and OutputDir.
+; passes AppVersion, OsvvmVersion, UvvmVersion, StageDir (the files to
+; install) and OutputDir.
 
 #define AppName "NVC Studio"
 
@@ -34,8 +35,8 @@ Name: "custom"; Description: "Choose"; Flags: iscustom
 
 [Components]
 Name: "main"; Description: "NVC Studio and the nvc VHDL simulator"; Types: full minimal custom; Flags: fixed
-Name: "osvvm"; Description: "OSVVM verification library (2025.06a)"; Types: full custom
-Name: "uvvm"; Description: "UVVM verification library (2025.11.28)"; Types: full custom
+Name: "osvvm"; Description: "OSVVM verification library ({#OsvvmVersion})"; Types: full custom
+Name: "uvvm"; Description: "UVVM verification library ({#UvvmVersion})"; Types: full custom
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked

@@ -4,3 +4,6 @@ tests/fixtures/** -text
 
 # Shell scripts must keep Unix line endings to run on Linux.
 *.sh text eol=lf
+
+# Read by bash, which takes a Windows line ending as part of the value.
+*.env text eol=lf

@@ -8,6 +8,6 @@ package body OsvvmScriptSettingsPkg is
   constant OSVVM_BASE_DIRECTORY         : string := "" ;
   constant OSVVM_BUILD_YAML_FILE        : string := "OsvvmTemp_NVC/OsvvmRun.yml" ;
   constant OSVVM_TRANSCRIPT_YAML_FILE   : string := "OsvvmTemp_NVC/OSVVM_transcript.yml" ;
-  constant OSVVM_REVISION               : string := "2025.06a" ;
-  constant OSVVM_SETTINGS_REVISION      : string := "2025.06a" ;
+  constant OSVVM_REVISION               : string := "@OSVVM_VERSION@" ;
+  constant OSVVM_SETTINGS_REVISION      : string := "@OSVVM_VERSION@" ;
 end package body OsvvmScriptSettingsPkg ;

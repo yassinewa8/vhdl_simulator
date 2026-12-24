@@ -1,0 +1,95 @@
+# Makes the Windows installer and tries it out.
+#
+#   Pushing a tag such as v0.2.0  runs all tests, makes the installer and puts
+#                                 it in a draft release. Nobody else sees a
+#                                 draft until you press Publish on GitHub.
+#   "Run workflow" on GitHub      makes the installer only, to download from
+#                                 the run's page.
+#   A branch changing how the     the same, so that a new nvc or library
+#   installer is made             version is tried before it reaches main.
+#
+# How to make a release: see README.md.
+
+name: Installer
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths: ["scripts/installer/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+# A newer push to the same branch replaces a run that hasn't finished.
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # For branches, ci.yml runs these by itself.
+  tests:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  installer:
+    needs: tests
+    # Also when `tests` was skipped, but not when it failed.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says version $version"
+            exit 1
+          fi
+
+      - name: Install Rust
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/installer/cargo"
+
+      - name: Make the installer
+        run: bash scripts/installer/build-installer.sh
+
+      # Installs it, runs plain, OSVVM and UVVM testbenches with nothing
+      # else to be found, and uninstalls it.
+      - name: Try the installer
+        run: bash scripts/installer/check-installer.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: target/installer/output/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-release:
+    needs: installer
+    if: ${{ !failure() && !cancelled() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "NVC Studio ${GITHUB_REF_NAME#v}" ./*-setup.exe

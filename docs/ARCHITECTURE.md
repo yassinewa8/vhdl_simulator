@@ -311,8 +311,11 @@ in section 5, all fixed with tests. Known and left alone: nvc's
 - `build-installer.sh` collects everything in `target/installer/stage`
   (one folder per tick box) and runs Inno Setup on `nvc-studio.iss`;
   `check-installer.sh` tries the result with an empty PATH and home folder.
-- For a new nvc version change `NVC_VERSION` and the checksum in the
-  script, and `licences/README.txt`. Compiled libraries only suit the nvc
+- Versions and checksums are in `versions.env`; `fetch-tools.sh` downloads
+  the tools and unpacks nvc without installing it. `release.yml` runs the
+  same scripts on GitHub.
+- nvc's OSVVM script has the OSVVM version written into it;
+  `compile_osvvm` puts our version where that script looks. Compiled libraries only suit the nvc
   that made them, so they are always recompiled.
 - OSVVM stores the folder it was compiled in; `OsvvmScriptSettingsPkg_local.vhd`
   (an override OSVVM itself supports) keeps the packager's path out. nvc

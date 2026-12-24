@@ -4,53 +4,27 @@
 #     bash scripts/installer/build-installer.sh
 # Result: target/installer/output/NVC-Studio-<version>-setup.exe
 #
-# Needs (the script says what is missing):
-#   - nvc 1.23.0, installed with its own installer (NVC_DIR to change where)
-#   - its source, nvc-1.23.0.tar.gz from the same release page, in
-#     target/installer/downloads/nvc-src/. The GPL asks for the exact source.
-#   - Inno Setup 6 (ISCC to say where ISCC.exe is)
-#   - Tcllib: `cli install osvvm --get-tcllib` downloads it
-#   - git, tclsh (both in Git for Windows) and Python
-# OSVVM and UVVM are downloaded the first time.
+# Versions are in versions.env. fetch-tools.sh downloads nvc, Tcllib and Inno
+# Setup the first time; OSVVM and UVVM are downloaded here. Also needs git
+# and tclsh (both in Git for Windows), Python and Rust.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-NVC_VERSION=1.23.0
-NVC_SOURCE_SHA256=10dab7ea016d8a2f7c4ea74a438b6c999423007aa69c0568fedb59564440b3e2
-NVC_DIR="${NVC_DIR:-/c/Program Files/NVC}"
-OSVVM_TAG=2025.06a
+. scripts/installer/versions.env
 
 here="$PWD/scripts/installer"
 build="$PWD/target/installer"
 stage="$build/stage" # the files to install, one folder per component
 main="$stage/main"
-nvc_source="$build/downloads/nvc-src/nvc-$NVC_VERSION.tar.gz"
-tcllib="$HOME/.cache/nvc-studio/tcllib"
+tools="$build/tools"
+nvc_source="$tools/downloads/nvc-$NVC_VERSION.tar.gz"
+tcllib="$tools/tcllib-$TCLLIB_VERSION"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 fail() {
     echo "error: $*" >&2
     exit 1
-}
-
-find_iscc() {
-    local candidate
-    for candidate in "${ISCC:-}" "$build/inno/ISCC.exe" "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
-        "/c/Program Files/Inno Setup 6/ISCC.exe" "$(cygpath "${LOCALAPPDATA:-/}")/Programs/Inno Setup 6/ISCC.exe"; do
-        if [ -f "$candidate" ]; then
-            echo "$candidate"
-            return
-        fi
-    done
-    fail "Inno Setup 6 not found (https://jrsoftware.org/isinfo.php)"
-}
-
-check_tools() {
-    "$NVC_DIR/bin/nvc.exe" --version | grep "^nvc $NVC_VERSION " || fail "nvc $NVC_VERSION not found in $NVC_DIR"
-    echo "$NVC_SOURCE_SHA256 *$nvc_source" | sha256sum --check --quiet || fail "nvc's source is missing or wrong: $nvc_source"
-    [ -d "$tcllib/modules" ] || fail "Tcllib not found in $tcllib; run: cargo run -p cli -- install osvvm --get-tcllib"
-    iscc="$(find_iscc)"
 }
 
 # The Microsoft C runtime goes inside the programs (crt-static), so they
@@ -78,47 +52,65 @@ copy_tcllib() {
         tar --null -cf - -T -) | tar -xf - -C "$main/tcllib"
 }
 
+# Prints a text file with @NVC_VERSION@ etc. replaced.
+fill_in_versions() {
+    sed "s/@NVC_VERSION@/$NVC_VERSION/g; s/@TCLLIB_VERSION@/$TCLLIB_VERSION/g
+        s/@OSVVM_VERSION@/$OSVVM_VERSION/g; s/@UVVM_VERSION@/$UVVM_VERSION/g" "$1"
+}
+
 copy_licences() {
     mkdir -p "$main/licences"
-    cp "$here"/licences/*.txt "$nvc_source" "$main/licences/"
+    cp "$here"/licences/{libffi,zlib,zstd}.txt "$nvc_source" "$main/licences/"
+    fill_in_versions "$here/licences/README.txt" > "$main/licences/README.txt"
     tar -xzOf "$nvc_source" "nvc-$NVC_VERSION/COPYING" > "$main/licences/nvc-COPYING.txt"
     cp "$tcllib/license.terms" "$main/licences/tcllib.txt"
     python "$here/collect-licences.py" "$(cygpath -m "$main/licences/rust-packages.txt")"
 }
 
-# compile_library PACKAGE: compiles it with nvc's own install script, using
-# the very nvc and Tcllib that will be shipped, into $stage/PACKAGE.
+# get_sources REPOSITORY TAG FOLDER
+get_sources() {
+    [ -d "$3/.git" ] || git -c core.autocrlf=false clone --recursive --depth=1 -b "$2" "$1" "$3"
+}
+
+# compile_library PACKAGE SOURCES: compiles it with nvc's own install
+# script, using the very nvc and Tcllib that will be shipped, into
+# $stage/PACKAGE. SOURCES is the folder holding the package's sources: the
+# script uses what it finds there instead of downloading.
 compile_library() {
-    local package="$1"
+    local package="$1" sources="$2"
     mkdir -p "$stage/$package"
-    # git settings: see install_environment in crates/nvc/src/install.rs.
-    PATH="$main/nvc/bin:$PATH" NVC="$(cygpath -m "$main/nvc/bin/nvc.exe")" CACHE="$(cygpath -m "$build/sources")" \
+    PATH="$main/nvc/bin:$PATH" NVC="$(cygpath -m "$main/nvc/bin/nvc.exe")" CACHE="$(cygpath -m "$sources")" \
         NVC_INSTALL_DEST="$(cygpath -m "$stage/$package")" TCLLIBPATH="{$(cygpath -m "$main/tcllib/modules")}" \
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \
-        bash "$main/nvc/libexec/nvc/install-$package.sh" > "$build/$package.log" 2>&1 ||
+        bash "$main/nvc/libexec/nvc/install-$package.sh" "${@:3}" > "$build/$package.log" 2>&1 || {
+        tail -30 "$build/$package.log" >&2
         fail "compiling $package failed, see $build/$package.log"
+    }
 }
 
 compile_osvvm() {
-    local sources="$build/sources/OsvvmLibraries-$OSVVM_TAG"
-    if [ ! -d "$sources/.git" ]; then
-        git -c core.autocrlf=false clone --recursive --depth=1 -b "$OSVVM_TAG" \
-            https://github.com/osvvm/OsvvmLibraries "$sources"
-    fi
-    cp "$here/OsvvmScriptSettingsPkg_local.vhd" "$sources/osvvm/"
-    compile_library osvvm
+    # nvc's script has its own idea of the OSVVM version and looks for a
+    # folder named after it; ours goes there, whichever version it is.
+    local script="$main/nvc/libexec/nvc/install-osvvm.sh" expected sources
+    expected="$(sed -n 's/^git_wrapper .*OsvvmLibraries //p' "$script")"
+    [ -n "$expected" ] || fail "nvc's OSVVM script has changed, see compile_osvvm"
+    sources="$build/sources/osvvm-$OSVVM_VERSION/OsvvmLibraries-$expected"
+    get_sources https://github.com/osvvm/OsvvmLibraries "$OSVVM_VERSION" "$sources"
+    fill_in_versions "$here/OsvvmScriptSettingsPkg_local.vhd" > "$sources/osvvm/OsvvmScriptSettingsPkg_local.vhd"
+    compile_library osvvm "$build/sources/osvvm-$OSVVM_VERSION"
     cp "$sources/LICENSE.md" "$main/licences/osvvm.txt"
 }
 
 compile_uvvm() {
-    compile_library uvvm
-    cp "$build"/sources/UVVM-*/LICENSE "$main/licences/uvvm.txt"
+    local sources="$build/sources/UVVM-$UVVM_VERSION"
+    get_sources https://github.com/UVVM/UVVM "$UVVM_VERSION" "$sources"
+    compile_library uvvm "$build/sources" "$UVVM_VERSION"
+    cp "$sources/LICENSE" "$main/licences/uvvm.txt"
 }
 
-check_tools
+bash "$here/fetch-tools.sh"
 rm -rf target/installer/stage
 mkdir -p "$main" "$build/sources" "$build/output"
-cp -r "$NVC_DIR" "$main/nvc"
+cp -r "$tools/nvc-$NVC_VERSION" "$main/nvc"
 copy_tcllib
 copy_licences
 
@@ -133,6 +125,7 @@ wait "$uvvm_job"
 
 echo "Making the installer..."
 # Git Bash turns options like /D into paths unless told not to.
-MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$version" "/DStageDir=$(cygpath -w "$stage")" \
+MSYS2_ARG_CONV_EXCL='*' "$tools/inno-$INNO_VERSION/ISCC.exe" /Qp "/DAppVersion=$version" \
+    "/DOsvvmVersion=$OSVVM_VERSION" "/DUvvmVersion=$UVVM_VERSION" "/DStageDir=$(cygpath -w "$stage")" \
     "/DOutputDir=$(cygpath -w "$build/output")" "$(cygpath -w "$here/nvc-studio.iss")"
 ls -l "$build/output"

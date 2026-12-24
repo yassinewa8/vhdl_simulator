@@ -4,12 +4,12 @@ What is in this installation, and under which licences
 NVC Studio (nvc-studio.exe, nvc-studio-cli.exe)
     Uses the open-source Rust packages listed in rust-packages.txt.
 
-nvc 1.23.0 (the "nvc" folder): GNU General Public License, version 3 or later
+nvc @NVC_VERSION@ (the "nvc" folder): GNU General Public License, version 3 or later
     Copyright (C) 2011-2026 Nick Gasson. https://github.com/nickg/nvc
     A separate program, unmodified, taken from its official Windows
     installer. NVC Studio starts it as a separate process.
-    Licence: nvc-COPYING.txt. Complete source code: nvc-1.23.0.tar.gz, in
-    this folder; also at https://github.com/nickg/nvc/releases/tag/r1.23.0
+    Licence: nvc-COPYING.txt. Complete source code: nvc-@NVC_VERSION@.tar.gz, in
+    this folder; also at https://github.com/nickg/nvc/releases/tag/r@NVC_VERSION@
     You may copy, change and pass on nvc under that licence, whatever the
     terms of the rest of this installation.
 
@@ -27,13 +27,13 @@ nvc 1.23.0 (the "nvc" folder): GNU General Public License, version 3 or later
       zlib1.dll             zlib licence (zlib.txt)
       libtommath.dll        public domain (Unlicense)
 
-Tcllib 2.0 (the "tcllib" folder): BSD style (tcllib.txt)
+Tcllib @TCLLIB_VERSION@ (the "tcllib" folder): BSD style (tcllib.txt)
     https://core.tcl-lang.org/tcllib
 
-OSVVM 2025.06a (OSVVM* in the "libraries" folder, if installed):
+OSVVM @OSVVM_VERSION@ (OSVVM* in the "libraries" folder, if installed):
     Apache License 2.0 (osvvm.txt). https://osvvm.org
     Compiled with nvc from https://github.com/osvvm/OsvvmLibraries
 
-UVVM 2025.11.28 (uvvm* and bitvis* in the "libraries" folder, if installed):
+UVVM @UVVM_VERSION@ (uvvm* and bitvis* in the "libraries" folder, if installed):
     Apache License 2.0 (uvvm.txt). https://uvvm.org
     Compiled with nvc from https://github.com/UVVM/UVVM

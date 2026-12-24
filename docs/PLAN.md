@@ -278,3 +278,10 @@ Append new decisions at the bottom: date, what was decided, and why.
   wish), so reinstalling OSVVM from the app no longer downloads it; that
   still needs Git for Windows. The Quartus libraries are not shipped:
   they are Intel's, and compiled from the user's own Quartus.
+- **2026-12-24: GitHub makes the releases.** Pushing a tag such as
+  `v0.2.0` runs all tests, makes the installer on a clean machine, tries it
+  and puts it in a draft release, which the user publishes. Not on every
+  push: each installer should have a version to go back to. A branch that
+  changes `scripts/installer/` gets a trial installer. The versions of nvc,
+  OSVVM, UVVM and the tools are all in `scripts/installer/versions.env`,
+  also read by the ordinary checks.
