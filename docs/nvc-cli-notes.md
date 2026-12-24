@@ -65,6 +65,12 @@ Checked 2026-10-10 (details and timings in `docs/phase3-design.md`).
   every clock, 100,000 clock edges, against 0.1 s without it: 1024 words
   0.14 s, 4096 words 0.4 s, 8192 words 1.4 s, 65536 words 59 s. We pass
   `--dump-arrays=1024` unless the testbench sets `wave_arrays`.
+- Records checked 2026-12-24: ports, nested records, unconstrained fields,
+  enum/time/real/boolean fields and arrays of records simulate and are all
+  recorded (arrays of records only with `--dump-arrays`; element 1 is the
+  scope `arr[1]`).
+- Verilog, tried 2026-12-24: `nvc -a inv.v` (one `assign`) and a VHDL
+  testbench using it as a component both work. Nothing bigger was tried.
 - True multidimensional arrays (`array (0 to 1, 0 to 2) of ...`) can't be
   recorded at all: `cannot represent multidimensional arrays in FST format`.
   Arrays of arrays are fine.

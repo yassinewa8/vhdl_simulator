@@ -1,24 +1,143 @@
 # Plan
 
-The full plan with prompts and checklists is in
-[reference/prompt-plan.md](reference/prompt-plan.md). This file tracks
-progress and decisions. Update it at the end of each phase.
+What NVC Studio does today, what may come next, and why things are the way
+they are. Updated 2026-12-24, after version 0.1.0 (the base version: the
+installer was tried on a second PC and worked).
 
-## Phases
+- [What works today](#what-works-today)
+- [Known limits](#known-limits)
+- [Future work](#future-work)
+- [The original phases](#the-original-phases)
+- [Decisions](#decisions)
+
+When a feature is finished, move it from "Future work" to "What works
+today" and add any decision at the bottom.
+
+## What works today
+
+**Installing**
+- One Windows installer with nvc inside; no administrator needed. OSVVM and
+  UVVM are tick boxes and work straight away.
+- Intel/Altera Quartus libraries, compiled from the user's own Quartus.
+- GitHub tests everything and makes the installer when a version is tagged.
+
+**Projects and building**
+- Libraries, files and testbenches in a readable `project.toml`; files are
+  added and removed in the app.
+- Automatic compile order; only what changed is compiled again.
+- Run compiles only what that testbench needs. Run all runs every testbench
+  and shows a results table.
+- Settings per testbench: generics, stop time, waves, array size, nvc options.
+
+**Finding problems**
+- Click an error to open its line; click a simulation message to go to its
+  time in the waves.
+- Editor tabs with VHDL highlighting, find and save.
+- Design view: each testbench with the instances below it.
+
+**Waves**
+- Signals, ports with direction, buses, enums, integers, reals, records
+  (nested too), arrays and memories.
+- Zoom, pan, two cursors, markers, edge snapping, find value.
+- Radix, colours, renaming, groups, dividers, bus bits, analog display,
+  undo/redo.
+- Go to declaration, save as PNG, layouts kept for each testbench.
+
+**Command line** (`cli`)
+- `build` (with `--run TESTBENCH`), `run` and `install`.
+
+## Known limits
+
+- **The app handles VHDL only.** nvc itself has some Verilog support: a
+  one-line Verilog module inside a VHDL testbench ran correctly
+  (2026-12-24). How much real Verilog it accepts hasn't been tested, so
+  vendor IP that comes only as Verilog may not work.
+- **Encrypted vendor IP** hasn't been tried and isn't expected to work: the
+  vendors encrypt it for the simulators they support.
+- **Records:** simulated and recorded correctly, but the viewer is basic. A
+  field's row says only `valid`, not `my_bus.valid`, and dragging a record
+  leaves out the records nested inside it.
+- **Multidimensional arrays** (`array (0 to 1, 0 to 2) of ...`) simulate, but
+  nvc can't record them. Arrays of arrays are fine.
+- **Big memories** are recorded up to 1024 elements unless the testbench's
+  settings say otherwise, because nvc gets slow beyond that.
+- **No pause and continue** in the middle of a simulation: nvc can't do that
+  while recording waves.
+- **Not tried:** gate-level simulation with timing (SDF), and very large
+  designs.
+- The installer is for Windows only and isn't signed, so Windows shows an
+  "unknown publisher" warning.
+
+## Future work
+
+Ideas, not promises: the user picks what comes next. The order within each
+list is a suggestion. Size: S = small, M = a few steps, L = a project of its
+own.
+
+### Next: everyday use
+
+| Feature | What it gives | Size |
+|---------|---------------|------|
+| Better records in the waves | Full names (`my_bus.valid`), and a record dragged in as one group with its nested records | S |
+| Filter Problems | Show only errors, or only messages containing some text | S |
+| Rebuild when files change | Notices a save in another editor and offers (or does) a rebuild and re-run | M |
+| Open in external editor | Opens VS Code, Notepad++ etc. at the right line | S |
+
+### More vendor libraries
+
+| Feature | What it gives | Size |
+|---------|---------------|------|
+| AMD/Xilinx Vivado | `unisim`, `unimacro` and `unifast` primitives, compiled from the user's Vivado like Quartus is today | M |
+| Xilinx XPM | The XPM FIFOs, memories and clock crossings, from the open-source VHDL version (`xpm_vhdl`) that nvc's script downloads. Check its licence first | S, after Vivado |
+| Microchip Libero | nvc's script covers only the old Axcelerator family. PolarFire, SmartFusion 2 etc. need a script of our own, if Libero has readable VHDL models for them | Unknown until checked against a real Libero |
+| VUnit | A third verification library; nvc has a script for it | S |
+
+nvc already has install scripts for Vivado, XPM, Libero (partly), ISE,
+iCEcube2, FMF and VUnit; none has been tried with the app yet. Each vendor needs a
+PC with that vendor's tool for testing. The libraries are never shipped in
+the installer: they belong to the vendors.
+
+### Verification
+
+| Feature | What it gives | Size |
+|---------|---------------|------|
+| Code coverage | Which lines and branches the tests reached, shown in the editor. nvc collects it already | M |
+| `cli test` with JUnit XML | All testbenches from a script or GitHub, with a results file other tools read | S |
+| Memory table | A memory's contents as a table at the cursor's time | M |
+
+### Bigger or later
+
+| Feature | What it gives | Size |
+|---------|---------------|------|
+| Console and Tcl `.do` scripts | Typed commands, and simple ModelSim/Questa scripts run as they are | L |
+| Genuine pause and continue | ModelSim-style stepping. Needs nvc's shell to record waves, or a VHPI plugin (licensing question: only with the user's go-ahead) | L |
+| Verilog / mixed language | Would open up more vendor IP. nvc runs a tiny Verilog module; first try it on real vendor files, then teach the app about `.v` files | Unknown |
+| Settings window | Wave colours, shortcuts, external editor | M |
+| Example project and first-run help | Something to run straight after installing | S |
+| Linux installer | The app is already tested on Linux, but not packaged | M |
+| Signed installer | No "unknown publisher" warning; needs a paid certificate | S |
+
+### To decide
+
+- The licence of our own code, before sharing or selling it.
+- The final name ("NVC Studio" is a placeholder).
+
+## The original phases
+
+The plan the project started with; its prompts and checklists are in
+[reference/prompt-plan.md](reference/prompt-plan.md) (kept as history).
 
 | Phase | Goal | Status |
 |-------|------|--------|
-| 0 | Project setup: workspace, rules, CI, empty window | Done |
-| 1 | NVC integration: run analyse/elaborate/run, stream output, cancel, parse diagnostics and report/assert output | Done |
-| 2 | Project and libraries: `project.toml`, automatic compile order, incremental builds, OSVVM/UVVM install, first GUI screen | Done |
-| 3 | Waveform engine: lazy FST/VCD loading, fast range queries, nine-value std_logic, radix formatting, benchmarks | Done |
-| 4 | Waveform viewer UI: zoom/pan, std_logic colours, cursors, navigation, display options, saved layouts and auto-reload | Built; real-use checks pending (Questa comparison, a real debug session) |
-| 5 | Source, diagnostics and hierarchy: source viewer, external editor, diagnostics panel, instance browser | In progress: editor tabs, source hierarchy, go to declaration done; error-to-line, assert-to-time, external editor, file watching, filters to do |
-| 6 | Scripting and settings: command layer, console, Tcl `.do` compatibility, headless `cli build`/`cli test`, themes | Not started |
-| 7 | Packaging and performance: installers, first-run wizard, profiling, robustness | Windows installer done; rest not started |
-| Later | Interactive debugging (VHPI plugin, needs licensing advice) and code coverage view | Not started |
-
-MVP = phases 0 to 4.
+| 0 | Project setup | Done |
+| 1 | Run nvc and read its output | Done |
+| 2 | Projects, compile order, libraries | Done |
+| 3 | Waveform engine | Done |
+| 4 | Waveform viewer | Done. Checked against Python models instead of Questa (licence expired) |
+| 5 | Source, problems, hierarchy | Done except: external editor, noticing changed files, filters |
+| 6 | Command layer, console, Tcl, `cli test`, settings | Not started, except `cli build` |
+| 7 | Installer and performance | Windows installer and releases done; first-run help, Linux and a speed review not started |
+| Later | Interactive debugging, coverage | Not started |
 
 ## Decisions
 

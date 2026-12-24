@@ -4,7 +4,8 @@ A desktop GUI and waveform viewer for the [NVC](https://github.com/nickg/nvc)
 VHDL simulator. NVC is run as a separate program; this project does not
 include or link any NVC code.
 
-Status: Phase 1 (nvc integration + `cli run`). See [docs/PLAN.md](docs/PLAN.md).
+Status: version 0.1.0. What it does, its known limits and what may come next
+are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Try it
 

@@ -5,26 +5,15 @@ this after `CLAUDE.md` and `docs/PLAN.md`. It explains how the code is put
 together, how to test it, and the traps already found, so changes and
 fixes are quick and safe.
 
-Last updated 2026-12-16, part way through Phase 5. The short status and
-next steps are in `CLAUDE.md` ("Status and next steps").
+Last updated 2026-12-24, after version 0.1.0.
 
 ## 1. Where things stand
 
-- Phases 0–4 are built: project files with automatic compile order and
-  incremental builds, OSVVM/UVVM/Quartus library installs, a GUI to
-  build/run with live output and problems, a waveform engine, and a full
-  waveform viewer.
-- Added since, on the user's requests: add/remove files, testbench list
-  kept in sync, Run builds only what the testbench needs, Files/Hierarchy
-  views, editor tabs, Output/Problems in a bottom panel, port arrows,
-  dragging instances, bus-to-bits, analog display, go to declaration,
-  Save image.
-- **Phase 5 is in progress** (source, diagnostics, hierarchy) — see
-  `docs/reference/prompt-plan.md`. Remaining: error-to-line,
-  assert-to-waveform-time, external editor, source watching, diagnostics
-  filters, waveform instance browser.
-- Pending user checks for Phase 4: compare colours/values with Questa,
-  and debug a real issue with the viewer.
+- What works, the known limits and the list of future work are in
+  `docs/PLAN.md`; it's the one place that is kept up to date.
+- `docs/phase2-design.md`, `docs/phase3-design.md` and
+  `docs/reference/prompt-plan.md` are history: useful for the reasons
+  behind the design, not for the current state.
 - The user's process: each phase starts with research and a short design
   proposal (`docs/phaseN-design.md`) with questions; decisions go into
   `docs/PLAN.md`; then the phase is built in numbered steps. At the start

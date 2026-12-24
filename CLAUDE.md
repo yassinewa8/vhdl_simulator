@@ -61,7 +61,7 @@ command line and output look like is recorded in `docs/nvc-cli-notes.md`.
 - Interactive debugging via a plugin loaded into the NVC process (VHPI) is a
   licensing grey area. Don't build it without the user's explicit go-ahead.
 
-## Status and next steps (updated 2026-12-22)
+## Status and next steps (updated 2026-12-24)
 
 The full decision log is in `docs/PLAN.md` ("Decisions"); the code map,
 testing and gotchas are in `docs/ARCHITECTURE.md`. This is the summary.
@@ -121,12 +121,12 @@ The window was rebuilt to match `mockup/index.html`; see the last
 decisions in `docs/PLAN.md`. "Left panel", "Libraries menu" and
 "Hierarchy" above are now the sidebar's Files, Libraries and Design views.
 
-### Next steps (the user picks; suggested order)
+### Next steps
 
-1. `cli test` with JUnit XML (`project::run_tests` does the running).
-2. Open in external editor; rebuild when files change; filter Problems.
-3. Code coverage (nvc can collect it) and a memory table view.
-4. Phase 6 (command layer, console, Tcl `.do` compatibility).
+The list of future work, with sizes and known limits, is in `docs/PLAN.md`
+("Future work"); the user picks. Keep that list up to date: when a feature
+is finished, move it to "What works today" there.
+
 - The user's Questa licence has expired, so there is no Questa to compare
   with. Instead the simulator was checked against Python models on
   2026-12-23 (see "Reliability check" in `docs/ARCHITECTURE.md`).
