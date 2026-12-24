@@ -68,7 +68,8 @@ Checked 2026-10-10 (details and timings in `docs/phase3-design.md`).
 - Records checked 2026-12-24: ports, nested records, unconstrained fields,
   enum/time/real/boolean fields and arrays of records simulate and are all
   recorded (arrays of records only with `--dump-arrays`; element 1 is the
-  scope `arr[1]`).
+  scope `arr[1]`). The fields of a record port don't get the port's
+  direction; ordinary ports do.
 - Verilog, tried 2026-12-24: `nvc -a inv.v` (one `assign`) and a VHDL
   testbench using it as a component both work. Nothing bigger was tried.
 - True multidimensional arrays (`array (0 to 1, 0 to 2) of ...`) can't be

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use studio_core::{CancelToken, Logic, Radix, SimTime, Value, format_value, parse_logic_vector};
-use wave::{ScopeKind, SignalKind, Waveform, open_in_background};
+use wave::{PortDirection, ScopeKind, SignalKind, Waveform, open_in_background};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/waves").join(name)
@@ -285,7 +285,7 @@ fn arrays_have_vhdl_names_and_the_right_values() {
     let arrays: Vec<_> = scopes.filter(|scope| scope.kind == ScopeKind::Array).collect();
     let names: Vec<&str> = arrays.iter().map(|scope| scope.name.as_str()).collect();
     assert_eq!(names, ["mem", "counts", "banks"]);
-    let banks = wave.array_elements(arrays[2].id);
+    let banks = wave.signals_inside(arrays[2].id);
     assert_eq!(banks.len(), 16);
     let last = wave.signal(banks[15]);
     assert_eq!((last.name.as_str(), last.path.as_str()), ("banks(1)(7)", "arrays_tb.banks(1)(7)"));
@@ -311,4 +311,37 @@ fn arrays_have_vhdl_names_and_the_right_values() {
     // One bit of one word: mem(5) becomes 21 = 00010101.
     assert_eq!(value(&wave, "arrays_tb.mem(5)(4)", ns(60)), logic("1"));
     assert_eq!(value(&wave, "arrays_tb.mem(5)(3)", ns(60)), logic("0"));
+}
+
+#[test]
+fn record_fields_have_full_names_in_declared_order() {
+    let wave = open_and_load_all("records_tb.fst");
+    let signal = |path: &str| wave.signal(wave.find_signal(path).unwrap_or_else(|| panic!("no {path}")));
+    let names = |path: &str| {
+        let info = signal(path);
+        (info.name, info.full_name)
+    };
+    let pair = |name: &str, full_name: &str| (name.to_string(), full_name.to_string());
+    assert_eq!(names("records_tb.clk"), pair("clk", "clk"));
+    assert_eq!(names("records_tb.sent.valid"), pair("valid", "sent.valid"));
+    assert_eq!(names("records_tb.dut.packet.header.id"), pair("id", "packet.header.id"));
+    assert_eq!(names("records_tb.dut.packet.header.id(3)"), pair("id(3)", "packet.header.id(3)"));
+    assert_eq!(names("records_tb.queue(1).header.id"), pair("id", "queue(1).header.id"));
+    assert_eq!(names("records_tb.sent.store(1)"), pair("store(1)", "sent.store(1)"));
+    // nvc marks ordinary ports with their direction, but not the fields of
+    // record ports. If this fails after an nvc upgrade, that's good news.
+    assert_eq!(signal("records_tb.dut.clk").direction, PortDirection::In);
+    assert_eq!(signal("records_tb.dut.packet.valid").direction, PortDirection::Signal);
+    assert_eq!(signal("records_tb.dut.result.data").direction, PortDirection::Signal);
+
+    let top = wave.top_scopes().into_iter().find(|&id| wave.scope(id).name == "records_tb").unwrap();
+    let records: Vec<String> = wave.records_in(top).into_iter().map(|id| wave.scope(id).name).collect();
+    assert_eq!(records, ["sent", "got"], "not the elements of `queue`");
+    let inside = wave.signals_inside(wave.records_in(top)[0]);
+    let inside: Vec<String> = inside.into_iter().map(|id| wave.signal(id).full_name).collect();
+    assert_eq!(inside, ["sent.valid", "sent.header.id", "sent.header.last", "sent.data", "sent.store(0)", "sent.store(1)"]);
+
+    let show = |path: &str, time: u64| format_value(&value(&wave, path, ns(time)), Radix::Hex);
+    assert_eq!((show("records_tb.sent.header.id", 9), show("records_tb.sent.header.id", 10)), ("0".into(), "7".into()));
+    assert_eq!((show("records_tb.got.header.id", 19), show("records_tb.got.header.id", 20)), ("0".into(), "8".into()));
 }

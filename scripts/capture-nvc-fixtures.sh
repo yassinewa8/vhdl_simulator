@@ -84,6 +84,10 @@ nvc --std=2008 --work="work:$work/work" -a "$clean_dir/arrays_tb.vhd" -e --no-co
 nvc --std=2008 --work="work:$work/work" -r --dump-arrays=1024 --wave="$waves/arrays_tb.fst" arrays_tb
 echo "arrays_tb fst exit=$?"
 
+nvc --std=2008 --work="work:$work/work" -a "$clean_dir/records_tb.vhd" -e --no-collapse records_tb
+nvc --std=2008 --work="work:$work/work" -r --dump-arrays=1024 --wave="$waves/records_tb.fst" records_tb
+echo "records_tb fst exit=$?"
+
 nvc --std=2008 --work="work:$work/work" -a "$spaced_dir/types_tb.vhd" -e types_tb
 nvc --std=2008 --work="work:$work/work" -r --format=vcd --wave="$waves/space_in_source_path.vcd" types_tb
 echo "space_in_source_path vcd exit=$?"

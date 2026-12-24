@@ -20,15 +20,18 @@ use crate::timeline::Timeline;
 use crate::wave_list::{Drop, Group, Item, RowRef, SignalList};
 use crate::wave_style::WaveColour;
 
-/// An array with more elements than this is added collapsed.
-const MAX_ELEMENTS_SHOWN_AT_ONCE: usize = 32;
+/// An array or record with more signals than this is added collapsed.
+const MAX_SHOWN_AT_ONCE: usize = 32;
 
 /// Something in the signal tree to add to the waves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreePick {
     Signals(Vec<SignalId>),
-    /// A whole array, which becomes a group.
-    Array(ScopeId),
+    /// A whole record or array, which becomes a group.
+    Group(ScopeId),
+    /// The signals and ports of an instance (or block etc.); each record
+    /// becomes a group.
+    Instance(ScopeId),
 }
 
 /// A signal in the wave view.
@@ -37,7 +40,10 @@ pub struct DisplayedSignal {
     pub id: SignalId,
     /// Full dotted path, e.g. `top_tb.dut.count`.
     pub path: String,
-    /// Shown in the names column: the last part of the path.
+    /// Its own name: the last part of the path, or for a field of a record
+    /// all of `packet.header.id`.
+    pub name: String,
+    /// Shown in the names column: the name, unless the user renamed it.
     pub label: String,
     pub radix: Radix,
     /// True for one-bit logic signals, drawn as a line rather than a bus.
@@ -49,9 +55,12 @@ pub struct DisplayedSignal {
 }
 
 impl DisplayedSignal {
-    /// The last part of the path: the name before any renaming.
-    pub fn original_name(&self) -> &str {
-        self.path.rsplit('.').next().unwrap_or(&self.path)
+    /// The path of what the source declares: for a field of a record
+    /// (`tb.dut.packet.header.id`) that's the record, `tb.dut.packet`.
+    pub fn declared_path(&self) -> String {
+        let scope = self.path.strip_suffix(self.name.as_str()).unwrap_or_default();
+        let declared = self.name.split('.').next().unwrap_or_default();
+        format!("{scope}{declared}")
     }
 }
 
@@ -299,25 +308,33 @@ impl WaveState {
     }
 
     /// Adds what was picked in the signal tree.
-    pub fn add_picked(&mut self, picked: &TreePick, wake: impl Fn() + Send + 'static) {
+    pub fn add_picked(&mut self, picked: &TreePick, wake: impl Fn() + Clone + Send + 'static) {
         match picked {
             TreePick::Signals(ids) => self.add(ids, wake),
-            TreePick::Array(array) => self.add_array(*array, wake),
+            TreePick::Group(composite) => self.add_group(*composite, wake),
+            TreePick::Instance(scope) => {
+                let Some(wave) = &self.wave else { return };
+                let (signals, records) = (wave.scope(*scope).signals, wave.records_in(*scope));
+                self.add(&signals, wake.clone());
+                for record in records {
+                    self.add_group(record, wake.clone());
+                }
+            }
         }
     }
 
-    /// Adds an array (e.g. a memory) as a group with its elements inside,
-    /// leaving out elements already shown. A long one starts collapsed.
-    pub fn add_array(&mut self, array: ScopeId, wake: impl Fn() + Send + 'static) {
+    /// Adds a record or an array (e.g. a memory) as a group with everything
+    /// in it, leaving out signals already shown. A long one starts collapsed.
+    pub fn add_group(&mut self, composite: ScopeId, wake: impl Fn() + Send + 'static) {
         let Some(wave) = &self.wave else { return };
         let shown: HashSet<SignalId> = self.list.signals().map(|signal| signal.id).collect();
-        let added: Vec<SignalId> = wave.array_elements(array).into_iter().filter(|id| !shown.contains(id)).collect();
+        let added: Vec<SignalId> = wave.signals_inside(composite).into_iter().filter(|id| !shown.contains(id)).collect();
         if added.is_empty() {
             return;
         }
         self.list.push_group(Group {
-            name: wave.scope(array).name,
-            collapsed: added.len() > MAX_ELEMENTS_SHOWN_AT_ONCE,
+            name: wave.scope(composite).full_name,
+            collapsed: added.len() > MAX_SHOWN_AT_ONCE,
             signals: added.iter().map(|&id| displayed(wave, id)).collect(),
         });
         self.loads.push(wave.load_in_background(&added, wake));
@@ -655,7 +672,7 @@ impl WaveState {
                     let (elements, others): (Vec<SignalId>, Vec<SignalId>) = wave
                         .all_signals()
                         .into_iter()
-                        .filter(|&id| wave.signal(id).name.to_lowercase().contains(&filter))
+                        .filter(|&id| wave.signal(id).full_name.to_lowercase().contains(&filter))
                         .partition(|&id| wave.is_array_element(id));
                     others.into_iter().chain(elements).take(MAX_FILTER_RESULTS).collect()
                 }
@@ -714,7 +731,8 @@ fn displayed(wave: &Waveform, id: SignalId) -> DisplayedSignal {
     };
     DisplayedSignal {
         id,
-        label: info.name.clone(),
+        label: info.full_name.clone(),
+        name: info.full_name,
         path: info.path,
         radix: default_radix(info.vhdl_type.as_deref(), width),
         is_bit,
@@ -771,6 +789,67 @@ mod tests {
         )
     }
 
+    /// The groups shown, each with the names of its rows.
+    fn groups(state: &WaveState) -> Vec<(&str, Vec<&str>)> {
+        let items = state.list.items().iter();
+        items
+            .filter_map(|item| match item {
+                Item::Group(group) => Some((group.name.as_str(), group.signals.iter().map(|s| s.label.as_str()).collect())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn records_are_added_as_groups_with_full_names() {
+        let mut state = WaveState::default();
+        let (wake, woken) = waker();
+        state.open(&fixture("records_tb.fst"), wake.clone());
+        wait_until(&mut state, &woken, |s| s.wave.is_some());
+        let wave = state.wave.as_ref().unwrap();
+        let top = wave.top_scopes().into_iter().find(|&top| wave.scope(top).name == "records_tb").unwrap();
+        let inner = |scope: ScopeId, name: &str| {
+            let found = wave.scope(scope).scopes.into_iter().find(|&inner| wave.scope(inner).name == name);
+            found.unwrap_or_else(|| panic!("no {name}"))
+        };
+        let (sent, dut) = (inner(top, "sent"), inner(top, "dut"));
+        let header = inner(sent, "header");
+
+        state.add_picked(&TreePick::Group(header), wake.clone());
+        assert_eq!(groups(&state), [("sent.header", vec!["sent.header.id", "sent.header.last"])]);
+
+        // A whole record brings the records and arrays inside it.
+        state.list = SignalList::default();
+        state.add_picked(&TreePick::Group(sent), wake.clone());
+        let fields = ["valid", "header.id", "header.last", "data", "store(0)", "store(1)"];
+        let with = |record: &str| -> Vec<String> { fields.iter().map(|field| format!("{record}.{field}")).collect() };
+        assert_eq!(groups(&state), [("sent", with("sent").iter().map(String::as_str).collect())]);
+
+        // An instance brings its record ports as well as its plain ones.
+        state.list = SignalList::default();
+        state.add_picked(&TreePick::Instance(dut), wake);
+        let (packet, result) = (with("packet"), with("result"));
+        let expected = [
+            ("packet", packet.iter().map(String::as_str).collect()),
+            ("result", result.iter().map(String::as_str).collect()),
+        ];
+        assert_eq!(groups(&state), expected);
+        assert_eq!(state.list.signals().next().unwrap().label, "clk");
+        let declared: Vec<String> = state.list.signals().take(3).map(DisplayedSignal::declared_path).collect();
+        assert_eq!(declared, ["records_tb.dut.clk", "records_tb.dut.packet", "records_tb.dut.packet"]);
+        wait_until(&mut state, &woken, |s| s.loading_progress().is_none());
+
+        // Saved and restored with the same names; an unchanged name isn't
+        // written to the file, so it doesn't count as renamed.
+        let rows = capture_rows(&state.list);
+        assert!(!format!("{rows:?}").contains("name: Some"), "{rows:?}");
+        state.show_rows(&rows);
+        assert_eq!(groups(&state), expected);
+
+        state.tree_filter = "sent.header".to_string();
+        assert_eq!(state.filtered_signals().len(), 2);
+    }
+
     #[test]
     fn an_array_is_added_as_a_group() {
         let mut state = WaveState::default();
@@ -784,16 +863,16 @@ mod tests {
         let third = wave.find_signal("arrays_tb.mem(3)").unwrap();
 
         state.add(&[third], wake.clone());
-        state.add_picked(&TreePick::Array(mem), wake.clone());
-        state.add_picked(&TreePick::Array(banks), wake.clone());
-        state.add_picked(&TreePick::Array(banks), wake);
+        state.add_picked(&TreePick::Group(mem), wake.clone());
+        state.add_picked(&TreePick::Group(banks), wake.clone());
+        state.add_picked(&TreePick::Group(banks), wake);
         let Item::Group(group) = &state.list.items()[1] else { panic!("{:?}", state.list) };
         assert_eq!((group.name.as_str(), group.collapsed), ("mem", false));
         let labels: Vec<&str> = group.signals.iter().map(|signal| signal.label.as_str()).collect();
         assert_eq!(labels, ["mem(0)", "mem(1)", "mem(2)", "mem(4)", "mem(5)", "mem(6)", "mem(7)"], "3 was there");
         let Item::Group(group) = &state.list.items()[2] else { panic!("{:?}", state.list) };
         assert_eq!(group.signals.len(), 16);
-        assert_eq!(group.signals[8].original_name(), "banks(1)(0)");
+        assert_eq!(group.signals[8].name, "banks(1)(0)");
         assert_eq!(state.list.items().len(), 3, "nothing left to add the second time");
         wait_until(&mut state, &woken, |s| s.loading_progress().is_none());
         let wave = state.wave.as_ref().unwrap();
@@ -834,7 +913,7 @@ mod tests {
         assert!(shown[0].is_bit);
         assert_eq!(shown[1].radix, Radix::Signed, "signed shows as signed decimal");
         assert!(!shown[2].is_bit);
-        assert_eq!(shown[2].original_name(), "state");
+        assert_eq!(shown[2].name, "state");
 
         wait_until(&mut state, &woken, |s| s.loading_progress().is_none());
         let wave = state.wave.as_ref().unwrap();

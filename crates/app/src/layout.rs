@@ -227,7 +227,7 @@ pub fn restore_rows(rows: &[RowLayout], waves: &mut WaveState) -> Vec<String> {
 fn signal_layout(signal: &DisplayedSignal) -> SignalLayout {
     SignalLayout {
         path: signal.path.clone(),
-        name: (signal.label != signal.original_name()).then(|| signal.label.clone()),
+        name: (signal.label != signal.name).then(|| signal.label.clone()),
         radix: Some(radix_key(signal.radix).to_string()),
         colour: (signal.colour != WaveColour::Default).then(|| colour_key(signal.colour).to_string()),
         analog: signal.analog,
@@ -243,7 +243,8 @@ fn displayed_signal(wave: &Waveform, id: SignalId, layout: &SignalLayout) -> Dis
     };
     DisplayedSignal {
         id,
-        label: layout.name.clone().unwrap_or_else(|| info.name.clone()),
+        label: layout.name.clone().unwrap_or_else(|| info.full_name.clone()),
+        name: info.full_name,
         radix: layout
             .radix
             .as_deref()

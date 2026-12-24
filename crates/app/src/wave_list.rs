@@ -530,6 +530,7 @@ mod tests {
             // enough for these tests.
             id: wave::SignalId::from_index(name.len() * 100 + name.as_bytes()[0] as usize),
             path: format!("tb.{name}"),
+            name: name.to_string(),
             label: name.to_string(),
             radix: Radix::Hex,
             is_bit: false,

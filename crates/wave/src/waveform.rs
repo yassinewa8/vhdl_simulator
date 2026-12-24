@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use studio_core::Logic;
 
 use studio_core::{CancelToken, SimTime, Value};
-use wellen::{Hierarchy, LoadOptions, ScopeRef, Signal, SignalEncoding, SignalRef, SignalSource, SignalValueRef, VarRef, viewers};
+use wellen::{Hierarchy, ItemRef, LoadOptions, ScopeRef, Signal, SignalEncoding, SignalRef, SignalSource, SignalValueRef, VarRef, viewers};
 
 use crate::convert::{ScopeKind, TickScale, femtoseconds_per_tick, to_value, value_matches};
 
@@ -72,6 +72,8 @@ struct BitChanges {
 pub struct ScopeInfo {
     pub id: ScopeId,
     pub name: String,
+    /// The name with the record it's in, if any: `packet.header`.
+    pub full_name: String,
     /// Dotted path from the top, e.g. `types_tb.nested`.
     pub path: String,
     pub kind: ScopeKind,
@@ -118,7 +120,10 @@ impl PortDirection {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalInfo {
     pub id: SignalId,
+    /// The name inside its scope: `valid` for a field of a record.
     pub name: String,
+    /// The name with the record it's in, if any: `packet.header.valid`.
+    pub full_name: String,
     /// Dotted path from the top, e.g. `types_tb.rec.valid`.
     pub path: String,
     /// The VHDL type name as nvc recorded it, e.g. `SIGNED`, `STATE_T`.
@@ -165,6 +170,43 @@ pub struct Waveform {
     /// Bits of buses worked out so far (see [`Waveform::bits`]). Behind a
     /// lock so drawing (which only reads the waveform) can fill it in.
     bits: Mutex<HashMap<SignalId, Arc<BitChanges>>>,
+    composites: Composites,
+}
+
+/// Where the names of records and arrays, and of everything inside them,
+/// start in their paths as written in the file. nvc records these signals
+/// as scopes, so a field's own name is only the end of what VHDL calls it:
+/// in `tb.dut.packet.header.id` the full name starts at `packet`.
+#[derive(Default)]
+struct Composites {
+    scopes: HashMap<ScopeId, usize>,
+    signals: HashMap<SignalId, usize>,
+}
+
+impl Composites {
+    fn find(hierarchy: &Hierarchy) -> Composites {
+        let mut found = Composites::default();
+        for scope in hierarchy.scopes() {
+            found.visit(hierarchy, scope, None);
+        }
+        found
+    }
+
+    /// Notes `scope` and what's inside it. `start` is known when it is
+    /// itself inside a record or array.
+    fn visit(&mut self, hierarchy: &Hierarchy, scope: ScopeRef, start: Option<usize>) {
+        let info = &hierarchy[scope];
+        let is_composite = matches!(ScopeKind::from_wellen(info.scope_type()), ScopeKind::Record | ScopeKind::Array);
+        let start = start
+            .or_else(|| is_composite.then(|| info.full_name(hierarchy).len() - info.name(hierarchy).len()));
+        if let Some(start) = start {
+            self.scopes.insert(ScopeId(scope.index()), start);
+            self.signals.extend(info.vars(hierarchy).map(|var| (SignalId(var.index()), start)));
+        }
+        for inner in info.scopes(hierarchy) {
+            self.visit(hierarchy, inner, start);
+        }
+    }
 }
 
 impl Waveform {
@@ -197,6 +239,7 @@ impl Waveform {
             scale: TickScale {
                 femtoseconds_per_tick: femtoseconds_per_tick(hierarchy.timescale()),
             },
+            composites: Composites::find(&hierarchy),
             shared: Shared {
                 hierarchy: Arc::new(hierarchy),
                 source: Arc::new(Mutex::new(body.source)),
@@ -232,10 +275,13 @@ impl Waveform {
     pub fn scope(&self, id: ScopeId) -> ScopeInfo {
         let hierarchy = self.hierarchy();
         let scope = &hierarchy[scope_ref(id)];
-        let path = vhdl_path(&scope.full_name(hierarchy));
+        let file_path = scope.full_name(hierarchy);
+        let path = vhdl_path(&file_path);
+        let name = last_part(scope.name(hierarchy), &path);
         ScopeInfo {
             id,
-            name: last_part(scope.name(hierarchy), &path),
+            full_name: full_name(&name, &file_path, self.composites.scopes.get(&id)),
+            name,
             path,
             kind: ScopeKind::from_wellen(scope.scope_type()),
             scopes: scope.scopes(hierarchy).map(|s| ScopeId(s.index())).collect(),
@@ -250,6 +296,7 @@ impl Waveform {
             return SignalInfo {
                 id,
                 name: format!("{}({label})", bus_info.name),
+                full_name: format!("{}({label})", bus_info.full_name),
                 path: format!("{}({label})", bus_info.path),
                 vhdl_type: None,
                 kind: SignalKind::Logic { width: 1 },
@@ -263,10 +310,13 @@ impl Waveform {
             SignalEncoding::Real => SignalKind::Real,
             SignalEncoding::String => SignalKind::Text,
         };
-        let path = vhdl_path(&var.full_name(hierarchy));
+        let file_path = var.full_name(hierarchy);
+        let path = vhdl_path(&file_path);
+        let name = last_part(var.name(hierarchy), &path);
         SignalInfo {
             id,
-            name: last_part(var.name(hierarchy), &path),
+            full_name: full_name(&name, &file_path, self.composites.signals.get(&id)),
+            name,
             path,
             vhdl_type: var.vhdl_type_name(hierarchy).map(str::to_string),
             kind,
@@ -340,13 +390,31 @@ impl Waveform {
         })
     }
 
-    /// Every signal inside an array, in order: its elements, or for an
-    /// array of arrays the elements of those.
-    pub fn array_elements(&self, array: ScopeId) -> Vec<SignalId> {
-        let info = self.scope(array);
-        let mut elements: Vec<SignalId> = info.scopes.iter().flat_map(|&inner| self.array_elements(inner)).collect();
-        elements.extend(info.signals);
-        elements
+    /// Every signal inside a record or array, however deeply nested, in
+    /// the order they are declared.
+    pub fn signals_inside(&self, composite: ScopeId) -> Vec<SignalId> {
+        let hierarchy = self.hierarchy();
+        hierarchy[scope_ref(composite)]
+            .items(hierarchy)
+            .flat_map(|item| match item {
+                ItemRef::Var(var) => vec![SignalId(var.index())],
+                ItemRef::Scope(inner) => self.signals_inside(ScopeId(inner.index())),
+            })
+            .collect()
+    }
+
+    /// The record signals and ports declared directly in a scope. Not the
+    /// elements of an array of records: there can be very many.
+    pub fn records_in(&self, scope: ScopeId) -> Vec<ScopeId> {
+        let hierarchy = self.hierarchy();
+        hierarchy[scope_ref(scope)]
+            .scopes(hierarchy)
+            .filter(|&inner| {
+                let inner = &hierarchy[inner];
+                ScopeKind::from_wellen(inner.scope_type()) == ScopeKind::Record && !is_element(inner.name(hierarchy))
+            })
+            .map(|inner| ScopeId(inner.index()))
+            .collect()
     }
 
     /// True for one element of an array, such as `mem(3)`.
@@ -461,6 +529,18 @@ fn vhdl_path(path: &str) -> String {
         return path.to_string();
     }
     path.replace(".[", "(").replace('[', "(").replace(']', ")")
+}
+
+/// Whether a name from the file is one element of an array: `[3]`, or
+/// `queue[3]` for an array of records.
+fn is_element(name: &str) -> bool {
+    name.ends_with(']')
+}
+
+/// The name of a signal or scope with the record it's in. `start` is
+/// where that begins in the file's path; without one it's just `name`.
+fn full_name(name: &str, file_path: &str, start: Option<&usize>) -> String {
+    start.map_or_else(|| name.to_string(), |&start| vhdl_path(&file_path[start..]))
 }
 
 /// A scope's or signal's name to go with its path. For an array element

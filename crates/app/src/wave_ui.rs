@@ -151,7 +151,7 @@ fn save_picture(ui: &egui::Ui, state: &mut AppState) {
     }
 }
 
-fn waker(ctx: &egui::Context) -> impl Fn() + Send + Sync + 'static {
+fn waker(ctx: &egui::Context) -> impl Fn() + Clone + Send + Sync + 'static {
     let ctx = ctx.clone();
     move || ctx.request_repaint()
 }
@@ -434,9 +434,14 @@ fn scope_node(
             }
         });
     // Dragging the instance itself brings all its ports and signals (not
-    // those of the instances inside it); an array brings all its elements.
-    let picked = if is_array { TreePick::Array(id) } else { TreePick::Signals(scope.signals.clone()) };
-    if is_array || !scope.signals.is_empty() {
+    // those of the instances inside it); a record or array brings all of it.
+    let (picked, text) = match scope.kind {
+        ScopeKind::Array => (TreePick::Group(id), "Add the whole array"),
+        ScopeKind::Record => (TreePick::Group(id), "Add the whole record"),
+        _ => (TreePick::Instance(id), "Add all its signals"),
+    };
+    let has_signals = matches!(picked, TreePick::Group(_)) || !scope.signals.is_empty() || !wave.records_in(id).is_empty();
+    if has_signals {
         let header = response.header_response.interact(Sense::click_and_drag());
         header.dnd_set_drag_payload(picked.clone());
         if header.dragged() {
@@ -444,8 +449,7 @@ fn scope_node(
         }
     }
     response.header_response.context_menu(|ui| {
-        let text = if is_array { "Add the whole array".to_string() } else { format!("Add all {} signals", scope.signals.len()) };
-        if ui.button(text).clicked() {
+        if ui.add_enabled(has_signals, egui::Button::new(text)).clicked() {
             to_add.push(picked);
             ui.close();
         }
@@ -1100,14 +1104,14 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     let Some(signal) = waves.list.signal_mut(row) else { return };
     ui.label("Name:");
     ui.text_edit_singleline(&mut signal.label);
-    if signal.label != signal.original_name() && ui.button("Reset name").clicked() {
-        signal.label = signal.original_name().to_string();
+    if signal.label != signal.name && ui.button("Reset name").clicked() {
+        signal.label = signal.name.clone();
     }
     ui.weak(&signal.path);
     ui.separator();
     // Radix only matters for buses; enums, reals and single bits show
     // their values as they are.
-    let (radix, colour, is_bit, path) = (signal.radix, signal.colour, signal.is_bit, signal.path.clone());
+    let (radix, colour, is_bit, declared) = (signal.radix, signal.colour, signal.is_bit, signal.declared_path());
     if numeric {
         ui.checkbox(&mut signal.analog, "Analog display")
             .on_hover_text("Draw the value as a line graph (using the radix's signed/unsigned)");
@@ -1117,7 +1121,7 @@ fn signal_menu(ui: &mut egui::Ui, waves: &mut WaveState, row: RowRef) {
     }
     ui.menu_button(format!("Colour: {}", colour.name()), |ui| colour_choices(ui, waves));
     if ui.button("Go to declaration").on_hover_text("Open the source file where it's declared").clicked() {
-        waves.go_to_declaration = Some(path);
+        waves.go_to_declaration = Some(declared);
         ui.close();
     }
     if let Some(shown) = bits_shown {

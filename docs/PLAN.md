@@ -36,8 +36,10 @@ today" and add any decision at the bottom.
 - Design view: each testbench with the instances below it.
 
 **Waves**
-- Signals, ports with direction, buses, enums, integers, reals, records
-  (nested too), arrays and memories.
+- Signals, ports with direction, buses, enums, integers, reals, arrays and
+  memories.
+- Records, with full names (`packet.header.id`); dragging one brings
+  everything inside it as a group.
 - Zoom, pan, two cursors, markers, edge snapping, find value.
 - Radix, colours, renaming, groups, dividers, bus bits, analog display,
   undo/redo.
@@ -54,9 +56,10 @@ today" and add any decision at the bottom.
   vendor IP that comes only as Verilog may not work.
 - **Encrypted vendor IP** hasn't been tried and isn't expected to work: the
   vendors encrypt it for the simulators they support.
-- **Records:** simulated and recorded correctly, but the viewer is basic. A
-  field's row says only `valid`, not `my_bus.valid`, and dragging a record
-  leaves out the records nested inside it.
+- **Record ports have no direction arrow:** nvc doesn't record the
+  direction for the fields of a record.
+- **Arrays of records** are dragged in one element at a time (`queue(0)`,
+  `queue(1)`), not as a whole.
 - **Multidimensional arrays** (`array (0 to 1, 0 to 2) of ...`) simulate, but
   nvc can't record them. Arrays of arrays are fine.
 - **Big memories** are recorded up to 1024 elements unless the testbench's
@@ -78,7 +81,6 @@ own.
 
 | Feature | What it gives | Size |
 |---------|---------------|------|
-| Better records in the waves | Full names (`my_bus.valid`), and a record dragged in as one group with its nested records | S |
 | Filter Problems | Show only errors, or only messages containing some text | S |
 | Rebuild when files change | Notices a save in another editor and offers (or does) a rebuild and re-run | M |
 | Open in external editor | Opens VS Code, Notepad++ etc. at the right line | S |
@@ -404,3 +406,10 @@ Append new decisions at the bottom: date, what was decided, and why.
   changes `scripts/installer/` gets a trial installer. The versions of nvc,
   OSVVM, UVVM and the tools are all in `scripts/installer/versions.env`,
   also read by the ordinary checks.
+- **2026-12-24: Record fields show their full name in the waves**
+  (`packet.header.id`), the way VHDL writes it; the signal tree keeps the
+  short one, since the record is right above it. A record dragged in
+  becomes one group in declared order. Dragging an instance now brings its
+  record ports and signals too, but still not its arrays or arrays of
+  records, which can be thousands of rows. "Go to declaration" on a field
+  goes to the record's declaration.
